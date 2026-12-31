@@ -1,6 +1,6 @@
 # 云享社 3.5 Android 移植
 
-[![Release](https://img.shields.io/badge/release-3.5.0--android.16--dev-blue)](https://github.com/yhzone/Edge-Music-Android/releases)
+[![Release](https://img.shields.io/badge/release-3.5.0--android.17--dev-blue)](https://github.com/yhzone/Edge-Music-Android/releases)
 [![Android](https://img.shields.io/badge/Android-6.0%2B-3ddc84)](https://developer.android.com)
 [![Java](https://img.shields.io/badge/Java-17-orange)](https://openjdk.org)
 [![Status](https://img.shields.io/badge/status-development-yellow)](CHANGELOG.md)
@@ -14,7 +14,7 @@
 - [下载最新开发版](https://github.com/yhzone/Edge-Music-Android/releases)
 - [版本变更](CHANGELOG.md)
 - [逐页差异审计](PARITY-AUDIT.md)
-- [.16 回归清单](ROUND17-VERIFICATION.md)
+- [.17 回归清单](ROUND18-VERIFICATION.md)
 - [贡献与反馈](CONTRIBUTING.md)
 - [安全说明](SECURITY.md)
 - [上游项目](https://github.com/Edge-Music/Core)
@@ -23,15 +23,15 @@
 
 | 项目 | 状态 |
 | --- | --- |
-| 版本 | `3.5.0-android.16-dev` / `30005016` |
+| 版本 | `3.5.0-android.17-dev` / `30005017` |
 | 最低系统 | Android 6.0（API 23） |
 | 编译 / 目标 | compileSdk 34 / targetSdk 33 |
 | 播放器 | 封面、唱片/方图、歌词、进度、两排播控 |
 | 主题 | 明暗、8 组强调色、封面取色、可恢复设置 |
 | 宽屏 | 左侧歌词 + 右侧独立播放器卡片 |
-| 真机验收 | 待同条件截图和录屏复验，见[验收清单](ROUND17-VERIFICATION.md) |
+| 真机验收 | 待同条件截图和录屏复验，见[验收清单](ROUND18-VERIFICATION.md) |
 
-当前源码为 **`3.5.0-android.16-dev` / `30005016`**，见[构建配置](<app/build.gradle#L9-L20>)。双端视觉和动效仍未验收；[逐页审计](<PARITY-AUDIT.md>)按版本保留历史，不把旧结论当成当前能力。
+当前源码为 **`3.5.0-android.17-dev` / `30005017`**，见[构建配置](<app/build.gradle#L9-L20>)。双端视觉和动效仍未验收；[逐页审计](<PARITY-AUDIT.md>)按版本保留历史，不把旧结论当成当前能力。
 
 ## 下载与安装
 
@@ -51,6 +51,10 @@ export ANDROID_HOME=/usr/lib/android-sdk
 ```
 
 本仓库的 [`gradle.properties`](gradle.properties) 为当前 arm64/proot 设备配置了 `android.aapt2FromMavenOverride=/usr/bin/aapt2`。普通开发机如果不需要这个覆盖，请删除该行，或在命令行传入适合本机 SDK 的路径；不要直接复用本机 Ubuntu 的可执行文件路径。
+
+## .17-dev：修复 OMSP 负数错误码被误报为 RESPONSE
+
+用户反馈“一开始可以播放，过一段时间提示 `OMSP_URL_RESPONSE`”。定位到 OMSP 会话过期或服务端返回负数错误码时，`OmspClient` 把错误码拼成 `API_-1` 这类格式；错误码白名单不接受它，于是被统一改写成 `INVALID_RESPONSE`，最终显示 `OMSP_URL_RESPONSE`。现在负数错误码按 `API_NEG_...` 保留，界面会显示真实阶段码，并将 401/403/负数错误提示为“登录可能已过期，请重新登录”。详见[.17 回归清单](ROUND18-VERIFICATION.md)。
 
 ## .16-dev：沉浸式系统栏、真实音频律动与转场补齐
 

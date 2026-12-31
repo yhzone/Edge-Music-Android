@@ -3,7 +3,11 @@
 > Timeline：`tree-1480cbf319019991` · task：`parity-audit`  
 > 审计日期：2026-12-30（Asia/Shanghai）。方法：只读源码审计；本报告是差距清单和验收规范，不是“百分百还原”合格证。
 
-## 0. 当前修订：3.5.0-android.16-dev / 30005016
+## 0. 当前修订：3.5.0-android.17-dev / 30005017
+
+用户反馈“一开始可以播放，过一段时间提示 `OMSP_URL_RESPONSE`”。根因是 OMSP 服务返回负数错误码（常见于会话过期）时，Android 拼出 `API_-1`，不满足 `NetEaseAuth.Failure` 的允许格式，被改写为 `INVALID_RESPONSE`。`.17` 改为 `API_NEG_...`，并对 401/403/负数错误提示登录可能过期。详见[.17 回归清单](ROUND18-VERIFICATION.md)。
+
+## 历史修订：3.5.0-android.16-dev / 30005016
 
 用户反馈状态栏/底部导航栏需要沉浸式。`.16` 将系统栏透明化并让背景/内容延伸到系统栏下方，同时用 WindowInsets 为状态栏、手势导航条和刘海保留安全区；系统栏图标随明暗主题切换。另将“律动歌词”接入 Android Visualizer 的真实 FFT 低/中/高频段，新增仅手动开启时请求的 `RECORD_AUDIO` 权限；拒绝权限或设备不支持时关闭并提示，不伪造频段。补齐设置关闭/进入、宽屏详情切换和迷你封面转场。详见[.16 回归清单](ROUND17-VERIFICATION.md)。真机上的手势条、刘海和 Visualizer 仍待复验。
 

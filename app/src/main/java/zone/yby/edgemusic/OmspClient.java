@@ -78,8 +78,13 @@ public final class OmspClient {
             }
             Object data = envelope.opt("data"), raw = envelope.opt("code");
             if (!(raw instanceof Number) || ((Number)raw).doubleValue() != 0 || envelope.isNull("data")) {
-                if ((raw instanceof Integer || raw instanceof Long) && ((Number)raw).longValue() != 0)
-                    throw new NetEaseAuth.Failure("API_" + raw);
+                if ((raw instanceof Integer || raw instanceof Long) && ((Number)raw).longValue() != 0) {
+                    long codeValue = ((Number)raw).longValue();
+                    String failure = codeValue < 0
+                        ? "API_NEG_" + Long.toString(codeValue).substring(1)
+                        : "API_" + codeValue;
+                    throw new NetEaseAuth.Failure(failure);
+                }
                 throw new NetEaseAuth.Failure("INVALID_ENVELOPE");
             }
             if (path.startsWith("/connect/") && !(data instanceof JSONObject)) throw new NetEaseAuth.Failure("INVALID_DATA");

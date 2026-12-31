@@ -71,6 +71,7 @@ public final class StreamTransportTest {
         check(count == 4);
         replies.add("denied"); rejects("HTTP_403", () -> new StreamResolver(request));
         replies.add("{\"code\":401}"); rejects("API_401", () -> new StreamResolver(request));
+        replies.add("{\"code\":-1}"); rejects("API_NEG_1", () -> new StreamResolver(request));
         replies.add(GOOD.replace(":null",":{}")); rejects("TRIAL", () -> new StreamResolver(request));
         replies.add("{\"code\":0,\"data\":{\"meta\":{\"url\":null}}}"); rejects("NO_URL", () -> new StreamResolver(request));
         StreamRequest direct = new StreamRequest("netease","123","scope1","higher","stub=value","scope1",ENDPOINT,"mock","u","scope2");
@@ -79,7 +80,7 @@ public final class StreamTransportTest {
         check(second.url.equals("https://cdn.invalid/mock")); check(second.bitrate == 128000);
         replies.add("{\"code\":200,\"data\":[{\"code\":403,\"url\":null}]}"); rejects("API_403", () -> new StreamResolver(direct));
         rejects("SOURCE", () -> new StreamResolver(omsp("old", "higher", ENDPOINT, "user+a")));
-        check(count == 10 && replies.isEmpty());
+        check(count == 11 && replies.isEmpty());
         check(first.artwork.isEmpty() && second.artwork.isEmpty());
         String art = "https://image.invalid/art";
         for (String item : new String[]{
@@ -105,7 +106,7 @@ public final class StreamTransportTest {
         }
         ArtworkRecovery missing = new ArtworkRecovery("", false);
         check(missing.take(false) == null && missing.take(false).isEmpty());
-        check(count == 16 && replies.isEmpty());
+        check(count == 17 && replies.isEmpty());
 
         // Detail envelope variants: object meta, matching/first array rows, songs wrapper, nested data, string meta.
         replies.add("{\"code\":0,\"data\":[{\"id\":\"other\",\"meta\":{\"url\":\"https://cdn.invalid/other\",\"freeTrialInfo\":null}},{\"id\":\"item&1\",\"meta\":{\"url\":\"https://cdn.invalid/matched\",\"freeTrialInfo\":null}}]}");
@@ -140,7 +141,7 @@ public final class StreamTransportTest {
         rejects("TRIAL", () -> new StreamResolver(request));
         replies.add("{\"code\":0,\"data\":{\"meta\":\"{\\\"url\\\":\\\"content://not-allowed\\\"}\"}}");
         rejects("URL", () -> new StreamResolver(request));
-        check(count == 31 && replies.isEmpty());
+        check(count == 32 && replies.isEmpty());
 
         // String meta is normalized for artwork too.
         JSONObject parsed = OmspClient.detailRow("{\"songs\":[{\"id\":\"item&1\",\"meta\":\"{\\\"id\\\":\\\"item&1\\\",\\\"picUrl\\\":\\\"https://image.invalid/wrapped\\\"}\"}]}", "item&1");

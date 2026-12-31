@@ -3023,6 +3023,8 @@ public final class MainActivity extends Activity {
         playbackPhase = "failed";
         String reason = code.endsWith("_TRIAL") ? "仅提供试听" : code.endsWith("_NO_URL") ? "服务未返回地址"
             : code.endsWith("_SOURCE") || code.endsWith("_MISSING_SESSION") ? "请从当前服务重新选歌"
+            : code.contains("_API_NEG_") || code.endsWith("_API_401") || code.endsWith("_API_403")
+                || code.endsWith("_HTTP_401") || code.endsWith("_HTTP_403") ? "登录可能已过期，请重新登录"
             : code.endsWith("_JSON") ? "服务返回非 JSON"
             : code.endsWith("_DETAIL") ? "服务返回格式不支持"
             : code.endsWith("_CANCELLED") ? "已取消"
