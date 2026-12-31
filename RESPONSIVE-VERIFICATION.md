@@ -16,7 +16,7 @@
 
 ## 离线回归
 
-实测日志：[test-round5-final.log](</root/workspace/EdgeMusic-Android/test-round5-final.log>)。
+实测日志：[test-round5-final.log](<test-round5-final.log>)。
 
 | 测试类 | 断言/检查数 |
 |---|---:|
@@ -32,14 +32,14 @@
 
 另有Python unittest **6项通过**，逐条反解比对990条资源、参数类型/位置、中英键集合及生成字节一致。数字是纯逻辑与资源检查，不能折算为移植百分比。推荐测试使用Entry测试替身；没有Android存储、触摸、MediaPlayer或账号网络的运行覆盖。
 
-复现命令与Core资源路径配置见[README](</root/workspace/EdgeMusic-Android/README.md#L25-L69>)。
+复现命令与Core资源路径配置见[README](<README.md#L25-L69>)。
 
 ## 构建与签名
 
 - JDK17、Gradle8.2.1、AGP8.2.2；官方API34平台，arm64 AAPT2。compile34 / target33 / min23。
 - 最终命令：`gradle --no-daemon assembleDebug assembleRelease lintDebug`。
-- [最终日志](</root/workspace/EdgeMusic-Android/build-round5-checked.log>)：`BUILD SUCCESSFUL in 22s`，76任务，17执行/59最新。
-- 前一次lint实际失败：API23不支持getContentLengthLong；英语目录缺app_name。已改兼容接口、补原版英语名称MusicEnjoy后重跑。保留[失败记录](</root/workspace/EdgeMusic-Android/build-round5-final.log>)，不以旧成功掩盖失败。
+- [最终日志](<build-round5-checked.log>)：`BUILD SUCCESSFUL in 22s`，76任务，17执行/59最新。
+- 前一次lint实际失败：API23不支持getContentLengthLong；英语目录缺app_name。已改兼容接口、补原版英语名称MusicEnjoy后重跑。保留[失败记录](<build-round5-final.log>)，不以旧成功掩盖失败。
 - 当前lint：**0错误、456警告**：UnusedResources433、PluralsCandidate13、ViewConstructor6、OldTargetApi1、UnusedAttribute1、IconLauncherShape1、ClickableViewAccessibility1。全部规则保留，未用baseline或ignore取消检查。
 - 可安装debug包已用apksigner校验v1/v2签名。使用开发证书，不是正式发布签名。apksigner的AGP META-INF元数据签名覆盖提示仍存在。release为未签名构建，不作为可直接安装交付。
 - 主Activity当前2890行，SHA-256：`9921888e3284e95d933e540669dec2f5711be4b8747d5574163b6edd2b65a836`。这是源码摘要，不是APK摘要。
@@ -52,7 +52,7 @@
 - 历史及普通业务列表尚非统一虚拟列表；详情筛选/排序/折叠头未完整迁移；搜索来源与分页仍不足。
 - 音频仍归Activity持有；服务所有权、焦点/混音/淡入淡出及DSP、账号scope/多OMSP slots、完整云歌单、下载/备份恢复仍未完成。
 - QueuePane尚无radio状态输入、离线大小、来源别名；图片本地映射与封面快速切换仍需运行测试。configChanges保持方向/窗口状态，但不是进程死亡恢复，也未验证IME/分屏焦点。
-- 舞台静态频谱、时钟/浮窗/PiP/同步与折叠姿态仍有未迁项。详见[差异审计当前补充及历史31项矩阵](</root/workspace/EdgeMusic-Android/PARITY-AUDIT.md>)。
+- 舞台静态频谱、时钟/浮窗/PiP/同步与折叠姿态仍有未迁项。详见[差异审计当前补充及历史31项矩阵](<PARITY-AUDIT.md>)。
 
 后续必须按同数据、同主题、同语言、同字体缩放和有效内容尺寸取得双端截图/录屏，再逐页核验；不得把上述可在应用内实现的差距称为平台无法实现。
 

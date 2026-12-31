@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 上游 Edge-Music/Core
+    url: https://github.com/Edge-Music/Core
+    about: 鸿蒙原版项目与上游问题
+  - name: 最新开发版 Release
+    url: https://github.com/yhzone/Edge-Music-Android/releases
+    about: 下载 APK、源码包和校验文件
+  - name: 安全说明
+    url: https://github.com/yhzone/Edge-Music-Android/blob/main/SECURITY.md
+    about: 报告敏感问题前请先阅读

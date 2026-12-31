@@ -29,7 +29,7 @@
 
 ## 离线证据
 
-最终日志：[test-round6-final.log](</root/workspace/EdgeMusic-Android/test-round6-final.log>)。
+最终日志：[test-round6-final.log](<test-round6-final.log>)。
 
 | 规则模块 | Java断言/检查 |
 |---|---:|
@@ -40,21 +40,21 @@
 | LyricFollow（解析spring） | 4095 |
 | 合计 | **12383** |
 
-另外单列而不混加：原Core **483组虚构输入、6519个lineAt/heldCue位置探针匹配**，同时深比行/词/译文/音译/标准LRC输出；Python **6项**及中英 **990资源**反解/生成一致。差分直接通过本机Node内置类型擦除运行原Lyrics.ets，不是手抄一份JS预期。完整十一脚本和资源命令见[README](</root/workspace/EdgeMusic-Android/README.md>)；差分需要指定本地Core基线及支持stripTypeScriptTypes的Node。
+另外单列而不混加：原Core **483组虚构输入、6519个lineAt/heldCue位置探针匹配**，同时深比行/词/译文/音译/标准LRC输出；Python **6项**及中英 **990资源**反解/生成一致。差分直接通过本机Node内置类型擦除运行原Lyrics.ets，不是手抄一份JS预期。完整十一脚本和资源命令见[README](<README.md>)；差分需要指定本地Core基线及支持stripTypeScriptTypes的Node。
 
 所有输入为自行构造token/非作品文本，测试没有任何在线音乐或歌词请求。12383是断言/检查数，不是12383个独立业务场景，不覆盖Android触摸、文字布局或真实音频时钟。
 
 ## 构建与交付状态
 
-最终 `assembleDebug assembleRelease lintDebug` 已收取退出码0；[本轮构建日志](</root/workspace/EdgeMusic-Android/build-round6-checked.log#L95-L117>)为 `BUILD SUCCESSFUL in 25s`，76任务（17执行、59最新）。环境JDK17 / Gradle8.2.1 / AGP8.2.2，compile34 / target33 / min23，未降级SDK规避问题。
+最终 `assembleDebug assembleRelease lintDebug` 已收取退出码0；[本轮构建日志](<build-round6-checked.log#L95-L117>)为 `BUILD SUCCESSFUL in 25s`，76任务（17执行、59最新）。环境JDK17 / Gradle8.2.1 / AGP8.2.2，compile34 / target33 / min23，未降级SDK规避问题。
 
 lint XML实际统计为 **0错误、428警告**：UnusedResources400、PluralsCandidate13、ViewConstructor8、ClickableViewAccessibility2，其余InlinedApi/OldTargetApi/UnusedAttribute/DrawAllocation/IconLauncherShape各1。未关闭规则、未加baseline。内联常量提示来自API34注解要求的LineBreaker常量；每帧渐变对象分配等性能提示保留，仍需设备测量，不能称无性能问题。
 
-[最终签名/包信息/源码基线核验](</root/workspace/EdgeMusic-Android/verify-round6.log>)确认debug v1/v2签名通过，开发证书SHA-256为 `b3056b9115c37822fcd9cf00883fd2422fe8a143eb9036421fd24be130e1f307`。AGP META-INF元数据的签名覆盖警告仍存在；release仅未签名构建，不当作正式可安装发布版。包名 `zone.yby.edgemusic`，版本 `3.5.0-android.5-dev / 30005005`，应用中文名云享社、英语MusicEnjoy。`adb devices -l`仍无设备。
+[最终签名/包信息/源码基线核验](<verify-round6.log>)确认debug v1/v2签名通过，开发证书SHA-256为 `b3056b9115c37822fcd9cf00883fd2422fe8a143eb9036421fd24be130e1f307`。AGP META-INF元数据的签名覆盖警告仍存在；release仅未签名构建，不当作正式可安装发布版。包名 `zone.yby.edgemusic`，版本 `3.5.0-android.5-dev / 30005005`，应用中文名云享社、英语MusicEnjoy。`adb devices -l`仍无设备。
 
 当前MainActivity 3033行，SHA-256：`b704a03d08f06860559a5753f4c4f3fae893e7fbdca14e61de0a09636c11f628`。debug APK为744756字节，SHA-256：`23e97bdfb9d763bbbe82968b6c902a08f7ed13971ab54279f3a3d0e958729223`。源码归档摘要以交付checksums为准；本工程无Git元数据，独立复核使用当前源码与上一版ZIP，不伪称Git diff。
 
-前两次失败保留在[首次编译日志](</root/workspace/EdgeMusic-Android/build-round6-first.log>)及[首次lint失败日志](</root/workspace/EdgeMusic-Android/build-round6-lint-failed.log>)。
+前两次失败保留在[首次编译日志](<build-round6-first.log>)及[首次lint失败日志](<build-round6-lint-failed.log>)。
 
 ## 明确未完成
 

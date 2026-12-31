@@ -1,0 +1,30 @@
+name: 功能建议
+description: 提出与 Core 原版对齐或 Android 适配建议
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景
+      description: 你想解决什么问题？
+    validations:
+      required: true
+  - type: textarea
+    id: reference
+    attributes:
+      label: 原版或 Android 参考
+      description: 如有 Core 文件、页面或截图位置，请说明；不要附凭据和私人数据。
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案
+    validations:
+      required: true
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: 范围确认
+      options:
+        - label: 我理解这是 Android 移植项目，不是上游官方仓库。
+          required: true

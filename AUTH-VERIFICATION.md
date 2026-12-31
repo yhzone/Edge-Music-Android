@@ -37,7 +37,7 @@
 
 ## 实际测试证据及边界
 
-[最终离线日志](</root/workspace/EdgeMusic-Android/test-round7-final.log#L1-L29>)：**12682条Java断言/检查通过**，其中原.5为12383、认证215、六字段文档codec84。额外单列：原Core歌词483组虚构案例/6519位置探针匹配；新Sidecars.cleanLyrics文档150组虚构编解码差分匹配；Python6项与990资源检查仍通过。案例、探针、资源和测试方法不混算Java断言数量。
+[最终离线日志](<test-round7-final.log#L1-L29>)：**12682条Java断言/检查通过**，其中原.5为12383、认证215、六字段文档codec84。额外单列：原Core歌词483组虚构案例/6519位置探针匹配；新Sidecars.cleanLyrics文档150组虚构编解码差分匹配；Python6项与990资源检查仍通过。案例、探针、资源和测试方法不混算Java断言数量。
 
 认证215项包括：800–803与未知状态/无效类型，key编码，六类Cookie分隔/更新/删除，NMTID issue→poll→fresh803模拟，带点域切换，非同源/HTTP/子域不发送，精确安全整数ID，错误码不透传原异常文本。测试使用虚构凭证，不包含真实用户会话；它们没有运行Android网络栈或完成真实扫码。
 
@@ -50,9 +50,9 @@
 
 ## 构建与包核验
 
-[最终构建](</root/workspace/EdgeMusic-Android/build-round7-checked.log#L95-L114>)退出码0：`assembleDebug assembleRelease lintDebug`全部成功，25秒、76任务（29执行/47最新）。lint分析执行，报告内容未变而复用输出；实际XML为**0错误、428警告**，没有加baseline或关规则。警告包括400条未消费资源，其他构造器/可访问性/绘制分配/内联常量/目标版本提示仍待处理。
+[最终构建](<build-round7-checked.log#L95-L114>)退出码0：`assembleDebug assembleRelease lintDebug`全部成功，25秒、76任务（29执行/47最新）。lint分析执行，报告内容未变而复用输出；实际XML为**0错误、428警告**，没有加baseline或关规则。警告包括400条未消费资源，其他构造器/可访问性/绘制分配/内联常量/目标版本提示仍待处理。
 
-[包、签名与摘要核验](</root/workspace/EdgeMusic-Android/verify-round7.log>)：debug v1/v2签名通过，开发证书SHA-256 `b3056b9115c37822fcd9cf00883fd2422fe8a143eb9036421fd24be130e1f307`，和旧版一致；包名`zone.yby.edgemusic`，min23/target33/compile34。AGP META-INF元数据的签名覆盖警告仍存在；release只构建未签名版本，不作为正式安装版交付。
+[包、签名与摘要核验](<verify-round7.log>)：debug v1/v2签名通过，开发证书SHA-256 `b3056b9115c37822fcd9cf00883fd2422fe8a143eb9036421fd24be130e1f307`，和旧版一致；包名`zone.yby.edgemusic`，min23/target33/compile34。AGP META-INF元数据的签名覆盖警告仍存在；release只构建未签名版本，不作为正式安装版交付。
 
 APK 580265字节，SHA-256 `ebfc198e24496035d6563f3ef70d2adf3cdb18005570238e386b7985e9fd4543`。MainActivity为3069行，SHA-256 `3410112d9f3c1eddfb263ea7019a167f94a929892ac359f969bea0bcadf34a02`。源码ZIP及独立交付摘要以同前缀checksums为准，旧.5/.4文件不覆盖。
 

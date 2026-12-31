@@ -2,3 +2,9 @@
 app/build/
 **/__pycache__/
 *.pyc
+.idea/
+*.iml
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/

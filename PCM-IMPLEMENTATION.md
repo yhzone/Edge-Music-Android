@@ -1,6 +1,6 @@
 # Android PCM 内核实施契约
 
-**.8 更新**：[独立输出适配](</root/workspace/EdgeMusic-Android/app/src/main/java/zone/yby/edgemusic/AndroidPcmOutput.java>)已接入 [PcmClock](</root/workspace/EdgeMusic-Android/app/src/main/java/zone/yby/edgemusic/PcmClock.java>)、[PcmFrames](</root/workspace/EdgeMusic-Android/app/src/main/java/zone/yby/edgemusic/PcmFrames.java>) 及 Dynamics。使用 playback head，不含 AudioTimestamp。当前只接受本地 URI、单/双声道 16 位或浮点 PCM；不支持的显式格式及中途格式改变会报错。未切换主播放器，未接后台所有权、UI 订阅或 DSP；详见[本轮范围](</root/workspace/EdgeMusic-Android/ROUND9-VERIFICATION.md>)。
+**.8 更新**：[独立输出适配](<app/src/main/java/zone/yby/edgemusic/AndroidPcmOutput.java>)已接入 [PcmClock](<app/src/main/java/zone/yby/edgemusic/PcmClock.java>)、[PcmFrames](<app/src/main/java/zone/yby/edgemusic/PcmFrames.java>) 及 Dynamics。使用 playback head，不含 AudioTimestamp。当前只接受本地 URI、单/双声道 16 位或浮点 PCM；不支持的显式格式及中途格式改变会报错。未切换主播放器，未接后台所有权、UI 订阅或 DSP；详见[本轮范围](<ROUND9-VERIFICATION.md>)。
 
 ## .7 设计基线（以下“当前”指该版本）
 
@@ -8,9 +8,9 @@
 
 ## 1. 保真优先：原版可见节律并不是FFT
 
-[Core Dynamics](</root/workspace/EdgeMusic-Core/entry/src/main/ets/playback/Dynamics.ets#L31-L79>)逐声道运行220Hz与3000Hz一阶低通，以low、upper-low、sample-upper计算三带RMS和峰值。可见订阅者每50ms调用tick，三带衰减0.68，包络衰减0.72、基线跟随0.12；最后一位订阅者离开即reset。
+[Core Dynamics](<https://github.com/Edge-Music/Core/blob/60afdcfd587676d466b41a48debf280cf13637b9/entry/src/main/ets/playback/Dynamics.ets#L31-L79>)逐声道运行220Hz与3000Hz一阶低通，以low、upper-low、sample-upper计算三带RMS和峰值。可见订阅者每50ms调用tick，三带衰减0.68，包络衰减0.72、基线跟随0.12；最后一位订阅者离开即reset。
 
-[Android PcmDynamics](</root/workspace/EdgeMusic-Android/app/src/main/java/zone/yby/edgemusic/PcmDynamics.java>)已逐式移植，包含同步capture/tick/订阅、只读bands快照与ByteBuffer边界。格式常量1=Core PCM16LE、3=Core PCM32LE；它们**不是Android AudioFormat枚举**。额外4为本类floatLE扩展，非有限值→静音、有限值钳[-1,1]，明确不当成原整数路径。capture不改变调用者buffer的position/limit/mark/order，支持direct/slice/readOnly。
+[Android PcmDynamics](<app/src/main/java/zone/yby/edgemusic/PcmDynamics.java>)已逐式移植，包含同步capture/tick/订阅、只读bands快照与ByteBuffer边界。格式常量1=Core PCM16LE、3=Core PCM32LE；它们**不是Android AudioFormat枚举**。额外4为本类floatLE扩展，非有限值→静音、有限值钳[-1,1]，明确不当成原整数路径。capture不改变调用者buffer的position/limit/mark/order，支持direct/slice/readOnly。
 
 纯数值测试实测1343条检查，直接运行原Dynamics类型擦除后432场景/29376个pulse-band探针匹配。全部输入是静音、冲激、虚构单频数字或交错数字数组；没有输出音频文件或播放。**该类尚未接解码器和可见歌词，不代表当前应用已有真实音频节律。**
 
@@ -18,9 +18,9 @@
 
 ## 2. 需要保留的输出与音效契约
 
-[Core PcmOutput](</root/workspace/EdgeMusic-Core/entry/src/main/ets/playback/PcmOutput.ets>)要求start/cancelPreparation/close/pause(smooth)/resume/seek，progress/ended/interrupted/focusReturned/focusLost/failed信号及代次取消。ready最多20秒，250ms从renderer已播放头报告进度；decoder.done只代表PCM生成完，不代表耳机已播完。淡入320ms，平滑暂停160ms降音后165ms暂停；close先停输出再关decoder，seek后清节律。
+[Core PcmOutput](<https://github.com/Edge-Music/Core/blob/60afdcfd587676d466b41a48debf280cf13637b9/entry/src/main/ets/playback/PcmOutput.ets>)要求start/cancelPreparation/close/pause(smooth)/resume/seek，progress/ended/interrupted/focusReturned/focusLost/failed信号及代次取消。ready最多20秒，250ms从renderer已播放头报告进度；decoder.done只代表PCM生成完，不代表耳机已播完。淡入320ms，平滑暂停160ms降音后165ms暂停；close先停输出再关decoder，seek后清节律。
 
-[Core Sound](</root/workspace/EdgeMusic-Core/entry/src/main/ets/playback/Sound.ets#L5-L78>)固定10频31/62/125/250/500/1000/2000/4000/8000/16000Hz、各±12dB，左右音量0–100，8套DRC五参数（threshold/ratio/attack/release/makeup）。能力缺失必须显示limited。原接口并不公开内部DSP系数，替代库即使参数相同也不能证明逐样本声学等价。
+[Core Sound](<https://github.com/Edge-Music/Core/blob/60afdcfd587676d466b41a48debf280cf13637b9/entry/src/main/ets/playback/Sound.ets#L5-L78>)固定10频31/62/125/250/500/1000/2000/4000/8000/16000Hz、各±12dB，左右音量0–100，8套DRC五参数（threshold/ratio/attack/release/makeup）。能力缺失必须显示limited。原接口并不公开内部DSP系数，替代库即使参数相同也不能证明逐样本声学等价。
 
 当前Android仍由Activity持有MediaPlayer/MediaSession，PlaybackService只是通知与命令转发。新PCM内核必须同步迁入服务所有权，不能仅替换播放器对象而遗留Activity生命周期问题。
 

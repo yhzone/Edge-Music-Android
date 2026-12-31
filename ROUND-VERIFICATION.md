@@ -3,7 +3,7 @@
 ## 范围声明
 
 版本 `3.5.0-android.3-dev`，版本码 `30005003`，包名 `zone.yby.edgemusic`。
-这是继续移植中的开发构建，**不是按鸿蒙原码百分百还原的验收交付**。界面、布局、动效、词级歌词、真实频谱、后台生命周期等仍有明确差距，见[31项审计矩阵](</root/workspace/EdgeMusic-Android/PARITY-AUDIT.md>)。
+这是继续移植中的开发构建，**不是按鸿蒙原码百分百还原的验收交付**。界面、布局、动效、词级歌词、真实频谱、后台生命周期等仍有明确差距，见[31项审计矩阵](<PARITY-AUDIT.md>)。
 
 原仓库基线：`60afdcfd587676d466b41a48debf280cf13637b9`。最终MainActivity源码SHA-256：`36506796eeb78e477e78f1d5105003737581c127beffebe0c9f82d66f0711463`（2408行）。工程未初始化Git，本轮通过限定代理写入文件、审阅最终源码和独立交叉复核整合，不能提供不存在的Git diff。
 
@@ -20,7 +20,7 @@
 | debug APK签名 | apksigner校验通过，v1/v2均true | 开发签名，不是正式发布证书 |
 | APK元数据 | aapt核对版本/包名/云享社名称/原图标 | compile34 / target33 / min23 |
 
-最终构建日志：[构建记录](</root/workspace/EdgeMusic-Android/build-round4-final-checked.log#L96-L114>)。
+最终构建日志：[构建记录](<build-round4-final-checked.log#L96-L114>)。
 
 构建期间先发现compile30低于target33和3处API24专属removeIf，随后安装并校验官方API34平台、用迭代器替换调用后重跑。凭证备份隔离XML也经修正为工具支持的五类domain，并通过release vital lint与debug lint；没有用忽略规则掩盖失败。
 
