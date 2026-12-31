@@ -186,6 +186,32 @@ public class PlayerFrameworkTest {
         ViewGroup content=(ViewGroup)get(a,"content");
         assertNotNull("保存失败时应显示 Core 警告", find(content,a.getString(R.string.core_save_failed)));
     }
+    @Test @SuppressWarnings("unchecked") public void discoveryLayout() throws Exception {
+        if (Boolean.getBoolean("legacy.player")) return;
+        MainActivity a=Robolectric.buildActivity(MainActivity.class).setup().get();
+        set(a,"cookie","stub=value"); set(a,"directScope","scope");
+        set(a,"discoveryRequested",true); set(a,"discoveryLoading",false);
+        set(a,"currentScreen","home"); set(a,"expanded",false);
+        float d=a.getResources().getDisplayMetrics().density;
+        set(a,"viewportWidth",390d); set(a,"viewportHeight",800d);
+        List<Entry> songs=(List<Entry>)get(a,"discoverySongs");
+        for (int i=0;i<4;i++) songs.add(new Entry("netease","scope","songs","s"+i,"歌曲"+i,"歌手"+i));
+        ((List<Entry>)get(a,"discoveryDaily")).add(songs.get(0));
+        ((List<Entry>)get(a,"discoveryMix")).add(songs.get(1));
+        ((List<Entry>)get(a,"discoveryPicks")).add(new Entry("netease","scope","playlists","p1","推荐歌单",""));
+        ((List<Entry>)get(a,"discoveryCharts")).add(new Entry("netease","scope","playlists","c1","排行榜歌单",""));
+        ((List<Entry>)get(a,"history")).add(songs.get(0));
+        invoke(a,"render");
+        View root=(View)get(a,"windowLayer"); measure(root,Math.round(390f*d),Math.round(800f*d));
+        assertNotNull(find(root,a.getString(R.string.core_rec_tracks)));
+        assertNotNull(find(root,a.getString(R.string.core_songs_all)));
+        assertNotNull(find(root,a.getString(R.string.core_rec_lists)));
+        assertNotNull(find(root,a.getString(R.string.core_rec_charts)));
+        assertNotNull(find(root,a.getString(R.string.core_rec_more)));
+        assertNotNull(find(root,a.getString(R.string.core_source_ncm)));
+        assertNull("发现页不应再放临时常用入口",find(root,"常用入口"));
+        assertNull("发现页不应再放临时最近播放",find(root,"最近播放"));
+    }
     @Test public void scrub() throws Exception {
         if (Boolean.getBoolean("legacy.player")) return;
         MainActivity a=Robolectric.buildActivity(MainActivity.class).create().get();

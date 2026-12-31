@@ -1,6 +1,6 @@
 # 云享社 3.5 Android 移植
 
-[![Release](https://img.shields.io/badge/release-3.5.0--android.20--dev-blue)](https://github.com/yhzone/Edge-Music-Android/releases)
+[![Release](https://img.shields.io/badge/release-3.5.0--android.21--dev-blue)](https://github.com/yhzone/Edge-Music-Android/releases)
 [![Android](https://img.shields.io/badge/Android-6.0%2B-3ddc84)](https://developer.android.com)
 [![Java](https://img.shields.io/badge/Java-17-orange)](https://openjdk.org)
 [![Status](https://img.shields.io/badge/status-development-yellow)](CHANGELOG.md)
@@ -14,7 +14,7 @@
 - [下载最新开发版](https://github.com/yhzone/Edge-Music-Android/releases)
 - [版本变更](CHANGELOG.md)
 - [逐页差异审计](PARITY-AUDIT.md)
-- [.20 回归清单](ROUND21-VERIFICATION.md)
+- [.21 回归清单](ROUND22-VERIFICATION.md)
 - [贡献与反馈](CONTRIBUTING.md)
 - [安全说明](SECURITY.md)
 - [上游项目](https://github.com/Edge-Music/Core)
@@ -23,15 +23,15 @@
 
 | 项目 | 状态 |
 | --- | --- |
-| 版本 | `3.5.0-android.20-dev` / `30005020` |
+| 版本 | `3.5.0-android.21-dev` / `30005021` |
 | 最低系统 | Android 6.0（API 23） |
 | 编译 / 目标 | compileSdk 34 / targetSdk 33 |
 | 播放器 | 封面、唱片/方图、歌词、进度、两排播控 |
 | 主题 | 明暗、8 组强调色、封面取色、可恢复设置 |
 | 宽屏 | 左侧歌词 + 右侧独立播放器卡片 |
-| 真机验收 | 待同条件截图和录屏复验，见[验收清单](ROUND21-VERIFICATION.md) |
+| 真机验收 | 待同条件截图和录屏复验，见[验收清单](ROUND22-VERIFICATION.md) |
 
-当前源码为 **`3.5.0-android.20-dev` / `30005020`**，见[构建配置](<app/build.gradle#L9-L20>)。双端视觉和动效仍未验收；[逐页审计](<PARITY-AUDIT.md>)按版本保留历史，不把旧结论当成当前能力。
+当前源码为 **`3.5.0-android.21-dev` / `30005021`**，见[构建配置](<app/build.gradle#L9-L20>)。双端视觉和动效仍未验收；[逐页审计](<PARITY-AUDIT.md>)按版本保留历史，不把旧结论当成当前能力。
 
 ## 下载与安装
 
@@ -51,6 +51,13 @@ export ANDROID_HOME=/usr/lib/android-sdk
 ```
 
 本仓库的 [`gradle.properties`](gradle.properties) 为当前 arm64/proot 设备配置了 `android.aapt2FromMavenOverride=/usr/bin/aapt2`。普通开发机如果不需要这个覆盖，请删除该行，或在命令行传入适合本机 SDK 的路径；不要直接复用本机 Ubuntu 的可执行文件路径。
+
+## .21-dev：发现页按 Core 重排与离线下载导入
+
+- 发现页按 Core `MusicPage.discovery` 重排：今日歌曲卡片（首曲封面、说明、40dp 播放按钮）、小型描边模式切换、听歌足迹行、前三首歌曲、横向“为你选的歌单”和“排行榜”卡片、“继续听”及剩余歌曲。
+- 歌曲行改为 48dp 封面、16sp 中等标题、来源标签和副标题、时长与 ellipsis 菜单；移除临时“常用入口/最近播放”区块。
+- 推荐刷新部分来源失败时改为卡片内紧凑警告；登录过期时提示重新登录；有其他数据时不再用 toast 提示“部分推荐加载失败”。
+- 下载完成后的音频会导入本机离线列表，并尽力保存歌词侧车和应用私有封面；支持 App 未运行时完成后恢复核对。详见[.21 回归清单](ROUND22-VERIFICATION.md)。
 
 ## .20-dev：播放器主控制行居中
 
@@ -249,6 +256,8 @@ sh tests/run-player-effects-tests.sh
 sh tests/run-rhythm-tests.sh
 sh tests/run-audio-bands-tests.sh
 sh tests/run-playlist-rows-tests.sh
+sh tests/run-offline-download-tests.sh
+sh tests/run-discovery-status-tests.sh
 sh tests/run-lyrics-tests.sh
 sh tests/run-lyric-sources-tests.sh
 sh tests/run-sweep-tests.sh

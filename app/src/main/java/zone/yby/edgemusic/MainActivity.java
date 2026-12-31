@@ -7,8 +7,10 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -48,6 +50,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -89,6 +92,8 @@ public final class MainActivity extends Activity {
     private boolean discoveryLoading;
     private final List<Entry> discoveryPicks = new ArrayList<>();
     private final List<Entry> discoveryCharts = new ArrayList<>();
+    private final List<String> discoveryFailed = new ArrayList<>();
+    private boolean discoveryAuthExpired;
     private final List<LyricParser.Line> lyricLines = new ArrayList<>();
     private LyricFiles lyricFiles;
     private Entry lyricImportTarget;
@@ -103,6 +108,9 @@ public final class MainActivity extends Activity {
     private final HashSet<String> hearts = new HashSet<>();
     private final HashSet<String> pendingHearts = new HashSet<>();
     private final Map<String, Entry> localTracks = new HashMap<>();
+    private final Map<Long, Entry> pendingDownloads = new LinkedHashMap<>();
+    private final HashSet<Long> importingDownloads = new HashSet<>();
+    private BroadcastReceiver downloadReceiver;
     private final Map<String, Boolean> selectedSources = new HashMap<>();
     private SharedPreferences prefs;
     private Palette colors;
@@ -267,6 +275,7 @@ public final class MainActivity extends Activity {
         queueStore = new QueueStore(getFilesDir());
         lyricFiles = new LyricFiles(getFilesDir());
         readState();
+        registerDownloadReceiver();
         colors = new Palette(AppearanceRules.dark(mode, isNight()), accent);
         Ui.colors = colors;
         buildMediaSession();
@@ -320,6 +329,7 @@ public final class MainActivity extends Activity {
         if (playerArtwork != null) playerArtwork.setRunning(playerArtwork.getParent() != null && !still() && media != null && playerReady && media.isPlaying());
         refreshRhythmPermission();
         if (media != null && playerReady) refreshPlaybackPosition(false); else updateLyricsPane();
+        reconcileDownloads();
     }
 
     @Override public void onConfigurationChanged(android.content.res.Configuration configuration) {
@@ -387,6 +397,7 @@ public final class MainActivity extends Activity {
             SessionScope.retainForScope(playlists, "netease", ncmScope);
             SessionScope.retainForScope(playlists, "omsp", omspScope);
             localTracks.putAll(toMap(Entry.fromArray(new JSONArray(prefs.getString("localTracks", "[]")))));
+            pendingDownloads.putAll(OfflineDownload.decodePending(prefs.getString(OfflineDownload.PENDING_KEY, "")));
             if (playlists.isEmpty()) playlists.add(defaultHearts());
         } catch (Exception e) { playlists.add(defaultHearts()); }
         restoreListening();
@@ -437,6 +448,7 @@ public final class MainActivity extends Activity {
                 .putString("listeningLedgerV1", listeningJson().toString())
                 .putString("playlists", Entry.toArray(playlists).toString())
                 .putString("localTracks", Entry.toArray(new ArrayList<>(localTracks.values())).toString())
+                .putString(OfflineDownload.PENDING_KEY, OfflineDownload.encodePending(pendingDownloads).toString())
                 .apply();
         } catch (Exception ignored) {}
     }
@@ -1267,66 +1279,141 @@ public final class MainActivity extends Activity {
             renderLanding(false);
             return;
         }
-
-        LinearLayout recHeader = Ui.row(this);
-        recHeader.addView(Ui.title(this, "今日歌曲", 20), Ui.weight());
-        recHeader.addView(Ui.ghost(this, "刷新", v -> loadDiscovery()));
-        content.addView(recHeader);
+        LinearLayout card = Ui.column(this);
+        card.setPadding(Ui.dp(this, 16), Ui.dp(this, 16), Ui.dp(this, 16), Ui.dp(this, 16));
+        card.setBackground(Ui.round(PlayerVisuals.blend(colors.card, colors.accent, colors.dark ? .18 : .10), 22, this));
+        LinearLayout top = Ui.row(this);
+        if (!discoverySongs.isEmpty()) top.addView(Ui.art(this, Ui.cover(discoverySongs.get(0)), 78, 14, 400));
+        LinearLayout heading = Ui.column(this);
+        heading.addView(Ui.text(this, getString(R.string.core_rec_tracks), 24, colors.ink, true));
+        String explanation = "daily".equals(discoveryMode) ? getString(R.string.core_rec_explain_daily)
+            : "fresh".equals(discoveryMode) ? getString(R.string.core_rec_explain_fresh)
+            : getString(R.string.core_rec_explain_familiar);
+        heading.addView(Ui.muted(this, explanation, 13));
+        LinearLayout.LayoutParams headingParams = Ui.lp(0, -2); headingParams.weight = 1; headingParams.leftMargin = Ui.dp(this, 12);
+        top.addView(heading, headingParams);
         if (!discoverySongs.isEmpty()) {
-            recHeader.addView(Ui.ghost(this, "播放全部", v -> playList(discoverySongs, 0)));
+            FrameLayout play = new FrameLayout(this);
+            play.setContentDescription(getString(R.string.core_songs_all));
+            play.setFocusable(true); play.setClickable(true);
+            play.setBackground(Ui.round(colors.accent, 12, this));
+            play.addView(new CoreIconView(this, "play", colors.primaryForeground, 24),
+                new FrameLayout.LayoutParams(Ui.dp(this, 24), Ui.dp(this, 24), Gravity.CENTER));
+            PlayerMotion.press(play, true, still());
+            play.setOnClickListener(v -> playList(discoverySongs, 0));
+            top.addView(play, Ui.lp(Ui.dp(this, 40), Ui.dp(this, 40)));
         }
-        LinearLayout modes = Ui.row(this);
-        String[][] modeLabels = {{"daily", "每日推荐"}, {"fresh", "听点新的"}, {"familiar", "熟悉旋律"}};
-        for (String[] m : modeLabels) {
-            TextView b = Ui.button(this, m[1], m[0].equals(discoveryMode), v -> {
-                discoveryMode = m[0]; saveState(); updateDiscoveryRanking(); render();
-            });
-            LinearLayout.LayoutParams lp = Ui.lp(0, -2); lp.weight = 1; lp.setMargins(Ui.dp(this, 3), 0, Ui.dp(this, 3), 0);
-            modes.addView(b, lp);
-        }
-        content.addView(modes);
-        content.addView(Ui.spacer(this, 8));
-        if (discoveryLoading && discoverySongs.isEmpty()) content.addView(Ui.muted(this, "正在加载…", 14));
-        if (discoverySongs.isEmpty() && !discoveryLoading) content.addView(Ui.muted(this, "暂时没有更多推荐", 14));
-        for (int i = 0; i < discoverySongs.size(); i++) content.addView(songRow(discoverySongs.get(i), i));
-        if (!discoveryPicks.isEmpty()) {
-            content.addView(Ui.spacer(this, 10));
-            content.addView(Ui.title(this, "为你选的歌单", 19));
-            LinearLayout row = Ui.row(this);
-            for (int i = 0; i < Math.min(6, discoveryPicks.size()); i++) {
-                Entry e = discoveryPicks.get(i);
-                LinearLayout card = Ui.column(this);
-                card.addView(Ui.art(this, Ui.cover(e), 104, 18));
-                TextView t = Ui.text(this, e.title, 13, colors.ink, true); Ui.trim(t, 2);
-                card.addView(t);
-                card.setOnClickListener(v -> openPlaylist(e));
-                LinearLayout.LayoutParams lp = Ui.lp(Ui.dp(this, 112), -2);
-                lp.setMargins(0, 0, Ui.dp(this, 10), 0);
-                row.addView(card, lp);
+        card.addView(top);
+        if (!discoveryDaily.isEmpty() || !discoveryMix.isEmpty()) {
+            card.addView(Ui.spacer(this, 12));
+            LinearLayout modes = Ui.row(this);
+            String[][] modeLabels = {{"daily", getString(R.string.core_rec_daily)}, {"fresh", getString(R.string.core_rec_fresh)},
+                {"familiar", getString(R.string.core_rec_familiar)}};
+            for (String[] mode : modeLabels) {
+                TextView chip = discoveryChip(mode[1], mode[0].equals(discoveryMode), () -> {
+                    discoveryMode = mode[0]; saveState(); updateDiscoveryRanking(); render();
+                });
+                LinearLayout.LayoutParams chipParams = Ui.lp(-2, Ui.dp(this, 32));
+                chipParams.rightMargin = Ui.dp(this, 8);
+                modes.addView(chip, chipParams);
             }
-            HorizontalScrollView h = new HorizontalScrollView(this); h.setHorizontalScrollBarEnabled(false); h.addView(row);
-            content.addView(h);
+            card.addView(modes);
+        }
+        if (discoveryLoading && discoverySongs.isEmpty()) {
+            card.addView(Ui.spacer(this, 12)); card.addView(Ui.muted(this, "正在加载…", 13));
+        } else if (discoverySongs.isEmpty() && discoveryFailed.isEmpty() && !discoveryAuthExpired) {
+            card.addView(Ui.spacer(this, 12)); card.addView(Ui.muted(this, "暂时没有更多推荐", 13));
+        }
+        if (discoveryAuthExpired || !discoveryFailed.isEmpty()) {
+            card.addView(Ui.spacer(this, 12));
+            LinearLayout alert = Ui.row(this);
+            alert.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
+            alert.setBackground(Ui.outline(Palette.withAlpha(0xFFF59E0B, colors.dark ? 0x26 : 0x1A), colors.border, 12, this));
+            TextView message = Ui.text(this, discoveryAuthExpired ? "登录可能已过期，请重新登录" : getString(R.string.core_rec_partial), 13, colors.ink, false);
+            alert.addView(message, Ui.weight());
+            alert.addView(Ui.ghost(this, discoveryAuthExpired ? "重新登录" : getString(R.string.core_account_retry), v -> {
+                if (discoveryAuthExpired) openServices(); else loadDiscovery();
+            }), Ui.lp(-2, -2));
+            card.addView(alert);
+        }
+        content.addView(card);
+        content.addView(Ui.spacer(this, 14));
+
+        LinearLayout listening = Ui.row(this);
+        listening.setFocusable(true); listening.setClickable(true);
+        listening.setOnClickListener(v -> navigate("history"));
+        listening.addView(new CoreIconView(this, "chart-bar", colors.foreground, 16), Ui.lp(Ui.dp(this, 16), Ui.dp(this, 16)));
+        TextView listeningTitle = Ui.text(this, getString(R.string.core_listening_title), 13, colors.foreground, false);
+        listeningTitle.setPadding(Ui.dp(this, 8), 0, 0, 0); listening.addView(listeningTitle);
+        listening.addView(new View(this), Ui.weight());
+        if (!history.isEmpty()) {
+            listening.addView(Ui.muted(this, getString(R.string.core_listening_unique), 12));
+            TextView count = Ui.text(this, String.valueOf(history.size()), 14, colors.accent, false);
+            count.setPadding(Ui.dp(this, 6), 0, 0, 0); listening.addView(count);
+        }
+        listening.setPadding(0, 0, Ui.dp(this, 12), 0);
+        content.addView(listening);
+        content.addView(Ui.spacer(this, 14));
+
+        for (int i = 0; i < Math.min(3, discoverySongs.size()); i++) content.addView(songRow(discoverySongs.get(i), i));
+        if (!discoveryPicks.isEmpty()) {
+            discoveryCarousel(getString(R.string.core_rec_lists), discoveryPicks);
+            content.addView(Ui.spacer(this, 14));
         }
         if (!discoveryCharts.isEmpty()) {
-            content.addView(Ui.spacer(this, 10));
-            content.addView(Ui.title(this, "排行榜", 19));
-            for (int i = 0; i < Math.min(8, discoveryCharts.size()); i++) content.addView(playlistRow(discoveryCharts.get(i)));
+            discoveryCarousel(getString(R.string.core_rec_charts), discoveryCharts);
+            content.addView(Ui.spacer(this, 14));
         }
+        if (discoverySongs.size() > 3) {
+            content.addView(Ui.title(this, getString(R.string.core_rec_more), 19));
+            content.addView(Ui.spacer(this, 8));
+        }
+        for (int i = 3; i < discoverySongs.size(); i++) content.addView(songRow(discoverySongs.get(i), i));
         content.addView(Ui.spacer(this, 12));
-        content.addView(Ui.label(this, "常用入口"));
-        LinearLayout quick = Ui.row(this);
-        TextView q1 = Ui.button(this, "本机歌单", false, v -> navigate("local"));
-        TextView q2 = Ui.button(this, "云歌单", false, v -> navigate("library"));
-        quick.addView(q1, Ui.weight()); quick.addView(q2, Ui.weight());
-        content.addView(quick);
-        LinearLayout quick2 = Ui.row(this);
-        quick2.addView(Ui.button(this, "下载与本地音乐", false, v -> navigate("offline")), Ui.weight());
-        quick2.addView(Ui.button(this, "听歌足迹", false, v -> navigate("history")), Ui.weight());
-        content.addView(quick2);
-        content.addView(Ui.spacer(this, 14));
-        content.addView(Ui.title(this, "最近播放", 19));
-        if (history.isEmpty()) content.addView(Ui.muted(this, "完整听上几秒，这里就会出现你的听歌记录。", 13));
-        for (int i = 0; i < Math.min(5, history.size()); i++) content.addView(songRow(history.get(i), i));
+    }
+
+    private TextView discoveryChip(String label, boolean selected, Runnable click) {
+        TextView chip = Ui.text(this, label, 14, selected ? colors.secondaryForeground : colors.foreground, false);
+        chip.setGravity(Gravity.CENTER); chip.setMinHeight(Ui.dp(this, 32));
+        chip.setPadding(Ui.dp(this, 6), 0, Ui.dp(this, 6), 0);
+        chip.setBackground(Ui.outline(selected ? colors.secondary : Color.TRANSPARENT, colors.input, 8, this));
+        chip.setFocusable(true);
+        chip.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName("android.widget.ToggleButton"); info.setCheckable(true); info.setChecked(selected);
+            }
+        });
+        chip.setOnClickListener(v -> click.run());
+        return chip;
+    }
+
+    private void discoveryCarousel(String title, List<Entry> items) {
+        content.addView(Ui.title(this, title, 19));
+        content.addView(Ui.spacer(this, 10));
+        LinearLayout row = Ui.row(this); row.setGravity(Gravity.TOP);
+        int count = Math.min(40, items.size());
+        for (int i = 0; i < count; i++) {
+            Entry entry = items.get(i);
+            LinearLayout item = Ui.column(this);
+            item.setFocusable(true);
+            item.addView(Ui.art(this, Ui.cover(entry), 124, 22, 400));
+            TextView name = Ui.text(this, entry.title, 14, colors.ink, false);
+            name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            Ui.trim(name, 2);
+            LinearLayout.LayoutParams nameParams = Ui.lp(Ui.dp(this, 124), -2); nameParams.topMargin = Ui.dp(this, 6);
+            item.addView(name, nameParams);
+            TextView provider = Ui.muted(this, "netease".equals(entry.provider)
+                ? getString(R.string.core_source_ncm) : getString(R.string.core_source_omsp), 11);
+            LinearLayout.LayoutParams providerParams = Ui.lp(-2, -2); providerParams.topMargin = Ui.dp(this, 4);
+            item.addView(provider, providerParams);
+            item.setOnClickListener(v -> openPlaylist(entry));
+            LinearLayout.LayoutParams lp = Ui.lp(Ui.dp(this, 124), -2); lp.rightMargin = Ui.dp(this, 12);
+            row.addView(item, lp);
+        }
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false); scroll.addView(row);
+        content.addView(scroll);
     }
 
     private void renderMine() {
@@ -1541,7 +1628,7 @@ public final class MainActivity extends Activity {
         content.addView(Ui.spacer(this, 8));
         LinearLayout row = Ui.row(this);
         row.addView(Ui.button(this, "导入音乐", true, v -> pickAudio()), Ui.weight());
-        row.addView(Ui.button(this, "刷新下载", false, v -> render()), Ui.weight());
+        row.addView(Ui.button(this, "刷新下载", false, v -> { reconcileDownloads(); render(); }), Ui.weight());
         content.addView(row);
         content.addView(Ui.spacer(this, 10));
         renderDownloadTasks();
@@ -1578,7 +1665,11 @@ public final class MainActivity extends Activity {
                     col.addView(Ui.title(this, title == null ? "下载任务" : title, 15));
                     col.addView(Ui.muted(this, state + (total > 0 ? " · " + (done * 100 / total) + "%" : ""), 12));
                     row.addView(col, Ui.weight());
-                    row.addView(Ui.ghost(this, "取消", v -> { manager.remove(id); render(); }), Ui.lp(-2, -2));
+                    row.addView(Ui.ghost(this, "取消", v -> {
+                        manager.remove(id);
+                        OfflineDownload.removePending(pendingDownloads, id);
+                        saveState(); render();
+                    }), Ui.lp(-2, -2));
                     content.addView(row);
                     content.addView(Ui.spacer(this, 6));
                 }
@@ -2699,24 +2790,37 @@ public final class MainActivity extends Activity {
 
     private LinearLayout songRow(Entry e, int index, boolean removable) {
         LinearLayout row = Ui.row(this);
-        row.setPadding(Ui.dp(this, 6), Ui.dp(this, 7), Ui.dp(this, 6), Ui.dp(this, 7));
-        row.setBackground(Ui.round(colors.surface, 16, this));
+        row.setPadding(Ui.dp(this, 12), Ui.dp(this, 9), Ui.dp(this, 12), Ui.dp(this, 9));
         row.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
-        row.addView(Ui.art(this, Ui.cover(e), 46, 12));
+        row.setAlpha(e.playable ? 1f : .55f);
+        row.addView(Ui.art(this, Ui.cover(e), 48, 9));
         LinearLayout col = Ui.column(this);
-        col.setPadding(Ui.dp(this, 10), 0, 0, 0);
         boolean current = currentTrack() != null && currentTrack().identity().equals(e.identity());
-        TextView title = Ui.text(this, e.title, 15, current ? colors.accent : colors.ink, true);
+        TextView title = Ui.text(this, e.title, 16, current ? colors.accent : colors.ink, false);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         Ui.trim(title, 1);
         col.addView(title);
+        LinearLayout subRow = Ui.row(this);
+        subRow.addView(Ui.text(this, providerLabel(e), 11, colors.accent, false));
         TextView sub = Ui.text(this, e.subtitle, 12, colors.muted, false);
         Ui.trim(sub, 1);
-        col.addView(sub);
-        row.addView(col, Ui.weight());
+        sub.setPadding(Ui.dp(this, 6), 0, 0, 0);
+        subRow.addView(sub, Ui.weight());
+        col.addView(subRow);
+        LinearLayout.LayoutParams colParams = Ui.lp(0, -2); colParams.weight = 1; colParams.leftMargin = Ui.dp(this, 12);
+        row.addView(col, colParams);
         if (removable) {
             row.addView(Ui.ghost(this, "删除", v -> removeHistory(e)), Ui.lp(-2, -2));
         } else {
-            row.addView(Ui.ghost(this, "⋮", v -> songMenu(e)), Ui.lp(-2, -2));
+            if (!e.playable) {
+                row.addView(Ui.muted(this, "不可用", 12));
+            } else if (e.duration > 0) {
+                row.addView(Ui.muted(this, LyricParser.formatMillis(e.duration), 12));
+            }
+            FrameLayout more = (FrameLayout)iconButton("ellipsis", getString(R.string.core_song_options), true, v -> songMenu(e));
+            LinearLayout.LayoutParams moreParams = Ui.lp(Ui.dp(this, 32), Ui.dp(this, 32));
+            moreParams.leftMargin = Ui.dp(this, 4);
+            row.addView(more, moreParams);
         }
         LinearLayout.LayoutParams lp = Ui.lp(-1, -2); lp.setMargins(0, Ui.dp(this, 3), 0, Ui.dp(this, 3));
         row.setLayoutParams(lp);
@@ -2726,6 +2830,12 @@ public final class MainActivity extends Activity {
             else { List<Entry> single = new ArrayList<>(); single.add(e); playList(single, 0); }
         });
         return row;
+    }
+
+    private String providerLabel(Entry e) {
+        if ("local".equals(e.provider)) return getString(R.string.core_device_label);
+        if ("netease".equals(e.provider)) return getString(R.string.core_source_ncm);
+        return getString(R.string.core_source_omsp);
     }
 
     private List<Entry> sourceForCurrent() {
@@ -2799,25 +2909,30 @@ public final class MainActivity extends Activity {
             final List<Entry> picks = new ArrayList<>();
             final List<Entry> charts = new ArrayList<>();
             final List<String> failed = new ArrayList<>();
+            boolean directAuthExpired = false, omspAuthExpired = false;
             if (client != null) {
-                try { songs.addAll(client.recommendations()); } catch (Exception e) { failed.add("网易云每日歌曲"); }
-                try { extras.addAll(client.newSongs()); } catch (Exception e) { failed.add("网易云混合推荐"); }
-                try { picks.addAll(client.personalPicks()); } catch (Exception e) { failed.add("网易云推荐歌单"); }
-                try { charts.addAll(client.charts()); } catch (Exception e) { failed.add("网易云排行榜"); }
+                try { songs.addAll(client.recommendations()); } catch (Exception e) { failed.add("网易云每日歌曲"); directAuthExpired = DiscoveryStatus.authFailure(e); }
+                if (!directAuthExpired) try { extras.addAll(client.newSongs()); } catch (Exception e) { failed.add("网易云混合推荐"); directAuthExpired = DiscoveryStatus.authFailure(e); }
+                if (!directAuthExpired) try { picks.addAll(client.personalPicks()); } catch (Exception e) { failed.add("网易云推荐歌单"); directAuthExpired = DiscoveryStatus.authFailure(e); }
+                if (!directAuthExpired) try { charts.addAll(client.charts()); } catch (Exception e) { failed.add("网易云排行榜"); directAuthExpired = DiscoveryStatus.authFailure(e); }
             }
             if (omsp != null) {
-                try { songs.addAll(omsp.feed("daily")); } catch (Exception e) { failed.add("OMSP 每日歌曲"); }
-                try { extras.addAll(omsp.feed("mix")); } catch (Exception e) { failed.add("OMSP 混合推荐"); }
-                try { picks.addAll(omsp.feed("picks")); } catch (Exception e) { failed.add("OMSP 推荐歌单"); }
-                try { charts.addAll(omsp.feed("charts")); } catch (Exception e) { failed.add("OMSP 排行榜"); }
+                try { songs.addAll(omsp.feed("daily")); } catch (Exception e) { failed.add("OMSP 每日歌曲"); omspAuthExpired = DiscoveryStatus.authFailure(e); }
+                if (!omspAuthExpired) try { extras.addAll(omsp.feed("mix")); } catch (Exception e) { failed.add("OMSP 混合推荐"); omspAuthExpired = DiscoveryStatus.authFailure(e); }
+                if (!omspAuthExpired) try { picks.addAll(omsp.feed("picks")); } catch (Exception e) { failed.add("OMSP 推荐歌单"); omspAuthExpired = DiscoveryStatus.authFailure(e); }
+                if (!omspAuthExpired) try { charts.addAll(omsp.feed("charts")); } catch (Exception e) { failed.add("OMSP 排行榜"); omspAuthExpired = DiscoveryStatus.authFailure(e); }
             }
+            final boolean directAuth = directAuthExpired, omspAuth = omspAuthExpired;
             main.post(() -> {
                 if (generation != feedGeneration) return;
                 discoveryLoading = false;
                 QueueActions.replace(discoveryDaily, songs); QueueActions.replace(discoveryMix, extras);
                 QueueActions.replace(discoveryPicks, picks); QueueActions.replace(discoveryCharts, charts);
                 updateDiscoveryRanking();
-                setStatus(failed.isEmpty() ? "推荐已更新" : "部分推荐加载失败：" + android.text.TextUtils.join("、", failed));
+                boolean anyData = !songs.isEmpty() || !extras.isEmpty() || !picks.isEmpty() || !charts.isEmpty();
+                discoveryFailed.clear(); discoveryFailed.addAll(failed);
+                discoveryAuthExpired = directAuth || omspAuth;
+                setStatus(DiscoveryStatus.message(discoveryAuthExpired, anyData, failed));
                 if ("home".equals(currentScreen)) render();
             });
         });
@@ -3739,10 +3854,148 @@ public final class MainActivity extends Activity {
             request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             if (Build.VERSION.SDK_INT >= 24) request.setAllowedOverMetered(true);
             request.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_MUSIC, name + ".mp3");
-            ((DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE)).enqueue(request);
+            DownloadManager manager = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            if (manager == null) { setStatus("下载服务不可用"); return; }
+            long downloadId = manager.enqueue(request);
+            if (downloadId < 0) { setStatus("下载失败：无法加入队列"); return; }
+            OfflineDownload.putPending(pendingDownloads, downloadId, track);
+            saveState();
             setStatus("已加入下载队列");
             render();
         } catch (Exception e) { setStatus("下载失败：" + e.getMessage()); }
+    }
+
+    private void registerDownloadReceiver() {
+        if (downloadReceiver != null) return;
+        downloadReceiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                if (intent == null || !DownloadManager.ACTION_DOWNLOAD_COMPLETE.equals(intent.getAction())) return;
+                long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1);
+                if (id >= 0) handleDownloadComplete(id);
+            }
+        };
+        IntentFilter filter = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+        try {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(downloadReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(downloadReceiver, filter);
+        } catch (Exception e) {
+            downloadReceiver = null;
+        }
+    }
+
+    private void handleDownloadComplete(long downloadId) {
+        Entry source = pendingDownloads.get(downloadId);
+        if (source == null) return; // Already imported, cancelled, or unrelated to this app.
+        startDownloadImport(downloadId, source);
+    }
+
+    /** Imports tasks that completed while the Activity was stopped or the process was gone. */
+    private void reconcileDownloads() {
+        if (pendingDownloads.isEmpty()) return;
+        List<Long> ids = new ArrayList<>(pendingDownloads.keySet());
+        for (Long id : ids) {
+            if (id == null) continue;
+            Entry source = pendingDownloads.get(id);
+            if (source != null) startDownloadImport(id, source);
+        }
+    }
+
+    private void startDownloadImport(final long downloadId, final Entry source) {
+        if (!importingDownloads.add(downloadId)) return;
+        if (isFinishing() || isDestroyed()) { importingDownloads.remove(downloadId); return; }
+        final DownloadManager manager = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+        try {
+            pool.execute(() -> {
+                final OfflineImport.Task task = OfflineImport.query(manager, downloadId);
+                main.post(() -> finishDownloadImport(downloadId, source, task));
+            });
+        } catch (Exception e) {
+            importingDownloads.remove(downloadId);
+        }
+    }
+
+    private void finishDownloadImport(final long downloadId, final Entry source, final OfflineImport.Task task) {
+        importingDownloads.remove(downloadId);
+        if (isFinishing() || isDestroyed()) return;
+        // Cancelled or already imported while the query was in flight.
+        if (!pendingDownloads.containsKey(downloadId)) return;
+        // Query unavailable: keep the mapping so the next resume can try again.
+        if (task == null) return;
+        if (!task.found) {
+            OfflineDownload.removePending(pendingDownloads, downloadId);
+            saveState();
+            return;
+        }
+        if (task.status == DownloadManager.STATUS_SUCCESSFUL) {
+            if (task.localUri.isEmpty()) {
+                OfflineDownload.removePending(pendingDownloads, downloadId);
+                saveState();
+                setStatus("下载完成但无法读取本地文件");
+                if ("offline".equals(currentScreen)) render();
+                return;
+            }
+            Entry local = OfflineDownload.localEntry(downloadId, task.localUri, source);
+            Entry existing = localTracks.get(local.id);
+            if (existing == null) localTracks.put(local.id, local);
+            else local = existing;
+            OfflineDownload.removePending(pendingDownloads, downloadId);
+            saveState();
+            if (existing == null) {
+                setStatus("已下载并导入本地：" + local.title);
+                if ("offline".equals(currentScreen)) render();
+                startOfflineLyrics(local, source);
+                startOfflineCover(local, source);
+            }
+            return;
+        }
+        if (task.status == DownloadManager.STATUS_FAILED) {
+            OfflineDownload.removePending(pendingDownloads, downloadId);
+            saveState();
+            setStatus("下载失败，未导入本地");
+            if ("offline".equals(currentScreen)) render();
+        }
+        // Pending/running/paused tasks keep their mapping; a later event or resume finishes them.
+    }
+
+    private void startOfflineLyrics(final Entry local, final Entry source) {
+        if (!"netease".equals(source.provider) && !"omsp".equals(source.provider)) return;
+        final StreamRequest request;
+        try { request = streamRequest(source); } catch (Exception e) { return; }
+        try {
+            pool.execute(() -> {
+                boolean written = false;
+                try { written = OfflineImport.writeLyrics(lyricFiles, local, source, request); } catch (Exception ignored) { }
+                if (!written) return;
+                main.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (sameLyricTrack(local, currentTrack())) fetchLyrics(currentTrack());
+                });
+            });
+        } catch (Exception ignored) { }
+    }
+
+    private void startOfflineCover(final Entry local, final Entry source) {
+        if (source == null || source.cover == null || source.cover.isEmpty()) return;
+        Ui.requestCover(source.cover, 480, bitmap -> {
+            if (bitmap == null || isFinishing() || isDestroyed()) return;
+            if (!localTracks.containsKey(local.id)) return;
+            final java.io.File filesDir = getFilesDir();
+            try {
+                pool.execute(() -> {
+                    final java.io.File saved = OfflineImport.saveCover(filesDir, local.id, bitmap);
+                    if (saved == null) return;
+                    final String uri = OfflineDownload.fileUri(saved);
+                    main.post(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        Entry current = localTracks.get(local.id);
+                        if (current == null) { saved.delete(); return; }
+                        current.cover = uri;
+                        saveState();
+                        if ("offline".equals(currentScreen)) render();
+                    });
+                });
+            } catch (Exception ignored) { }
+        });
     }
 
     private void showInfo(String title, String message) {
@@ -3750,6 +4003,10 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (downloadReceiver != null) {
+            try { unregisterReceiver(downloadReceiver); } catch (Exception ignored) { }
+            downloadReceiver = null;
+        }
         artRevision++; artWorker.shutdownNow();
         if (active == this) {
             NowPlayingWidget.trackChanged();
