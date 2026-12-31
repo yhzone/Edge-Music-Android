@@ -12,8 +12,8 @@ android {
         applicationId 'zone.yby.edgemusic'
         minSdk 23
         targetSdk 33
-        versionCode 30005018
-        versionName '3.5.0-android.18-dev'
+        versionCode 30005019
+        versionName '3.5.0-android.19-dev'
     }
 
     // Retain historical sources for regression tests, but ship no web login Activity.

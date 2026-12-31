@@ -1,6 +1,6 @@
 # 云享社 3.5 Android 移植
 
-[![Release](https://img.shields.io/badge/release-3.5.0--android.18--dev-blue)](https://github.com/yhzone/Edge-Music-Android/releases)
+[![Release](https://img.shields.io/badge/release-3.5.0--android.19--dev-blue)](https://github.com/yhzone/Edge-Music-Android/releases)
 [![Android](https://img.shields.io/badge/Android-6.0%2B-3ddc84)](https://developer.android.com)
 [![Java](https://img.shields.io/badge/Java-17-orange)](https://openjdk.org)
 [![Status](https://img.shields.io/badge/status-development-yellow)](CHANGELOG.md)
@@ -14,7 +14,7 @@
 - [下载最新开发版](https://github.com/yhzone/Edge-Music-Android/releases)
 - [版本变更](CHANGELOG.md)
 - [逐页差异审计](PARITY-AUDIT.md)
-- [.18 回归清单](ROUND19-VERIFICATION.md)
+- [.19 回归清单](ROUND20-VERIFICATION.md)
 - [贡献与反馈](CONTRIBUTING.md)
 - [安全说明](SECURITY.md)
 - [上游项目](https://github.com/Edge-Music/Core)
@@ -23,15 +23,15 @@
 
 | 项目 | 状态 |
 | --- | --- |
-| 版本 | `3.5.0-android.18-dev` / `30005018` |
+| 版本 | `3.5.0-android.19-dev` / `30005019` |
 | 最低系统 | Android 6.0（API 23） |
 | 编译 / 目标 | compileSdk 34 / targetSdk 33 |
 | 播放器 | 封面、唱片/方图、歌词、进度、两排播控 |
 | 主题 | 明暗、8 组强调色、封面取色、可恢复设置 |
 | 宽屏 | 左侧歌词 + 右侧独立播放器卡片 |
-| 真机验收 | 待同条件截图和录屏复验，见[验收清单](ROUND19-VERIFICATION.md) |
+| 真机验收 | 待同条件截图和录屏复验，见[验收清单](ROUND20-VERIFICATION.md) |
 
-当前源码为 **`3.5.0-android.18-dev` / `30005018`**，见[构建配置](<app/build.gradle#L9-L20>)。双端视觉和动效仍未验收；[逐页审计](<PARITY-AUDIT.md>)按版本保留历史，不把旧结论当成当前能力。
+当前源码为 **`3.5.0-android.19-dev` / `30005019`**，见[构建配置](<app/build.gradle#L9-L20>)。双端视觉和动效仍未验收；[逐页审计](<PARITY-AUDIT.md>)按版本保留历史，不把旧结论当成当前能力。
 
 ## 下载与安装
 
@@ -51,6 +51,10 @@ export ANDROID_HOME=/usr/lib/android-sdk
 ```
 
 本仓库的 [`gradle.properties`](gradle.properties) 为当前 arm64/proot 设备配置了 `android.aapt2FromMavenOverride=/usr/bin/aapt2`。普通开发机如果不需要这个覆盖，请删除该行，或在命令行传入适合本机 SDK 的路径；不要直接复用本机 Ubuntu 的可执行文件路径。
+
+## .19-dev：主题保存失败提示与版本显示
+
+主题和播放器外观改动改用可检测结果的持久化写入；磁盘写入失败时在主题设置底部显示 Core 的“无法保存，重启后将恢复上次设置”警告。设置 → 关于现在显示实际版本号，便于确认安装的是哪个开发包。详见[.19 回归清单](ROUND20-VERIFICATION.md)。
 
 ## .18-dev：回填歌单曲目封面
 

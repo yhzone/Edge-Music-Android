@@ -127,6 +127,16 @@ final class AppearancePanel extends LinearLayout {
         });
         item(row);
     }
+    void setSaveFailed(boolean failed) {
+        if (!failed) return;
+        TextView warning = Ui.text(getContext(), getContext().getString(R.string.core_save_failed),
+            13, palette.mutedForeground, false);
+        int pad = dp(12);
+        warning.setPadding(pad, dp(10), pad, dp(10));
+        warning.setBackground(Ui.outline(Palette.withAlpha(0xFFF59E0B, palette.dark ? 0x26 : 0x1A),
+            palette.border, 12, getContext()));
+        item(warning);
+    }
     private static final class Flow extends ViewGroup {
         final int gap;
         Flow(Context c) { super(c); gap=Ui.dp(c,8); }

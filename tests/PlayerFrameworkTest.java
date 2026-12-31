@@ -168,6 +168,16 @@ public class PlayerFrameworkTest {
         assertEquals(android.graphics.Color.TRANSPARENT,a.getWindow().getStatusBarColor());
         assertEquals(android.graphics.Color.TRANSPARENT,a.getWindow().getNavigationBarColor());
     }
+    @Test public void themeSaveFailureWarning() throws Exception {
+        if (Boolean.getBoolean("legacy.player")) return;
+        MainActivity a=Robolectric.buildActivity(MainActivity.class).setup().get();
+        set(a,"themeSaveFailed",true);
+        java.lang.reflect.Method detail=MainActivity.class.getDeclaredMethod("openSettingsDetail",String.class);
+        detail.setAccessible(true); detail.invoke(a,"theme");
+        View root=(View)get(a,"windowLayer"); measure(root,1080,2200);
+        ViewGroup content=(ViewGroup)get(a,"content");
+        assertNotNull("保存失败时应显示 Core 警告", find(content,a.getString(R.string.core_save_failed)));
+    }
     @Test public void scrub() throws Exception {
         if (Boolean.getBoolean("legacy.player")) return;
         MainActivity a=Robolectric.buildActivity(MainActivity.class).create().get();

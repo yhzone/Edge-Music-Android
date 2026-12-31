@@ -161,6 +161,7 @@ public final class MainActivity extends Activity {
     private boolean matchCover = false;
     private boolean rhythm = false;
     private boolean rhythmPermissionNotice;
+    private boolean themeSaveFailed;
     private VisualizerRhythm rhythmVisualizer;
     private int rhythmVisualizerSession;
     private boolean expanded = false;
@@ -999,10 +1000,10 @@ public final class MainActivity extends Activity {
         if ("theme".equals(detailKey)) {
             AppearancePanel panel = new AppearancePanel(this, colors, mode, accent, this::setMode, this::setAccent);
             content.addView(panel, Ui.lp(-1,-2));
-            panel.option(R.string.core_match_cover, R.string.core_match_detail, matchCover, v -> { matchCover = !matchCover; saveState(); render(); });
+            panel.option(R.string.core_match_cover, R.string.core_match_detail, matchCover, v -> { matchCover = !matchCover; persistTheme(); render(); });
             panel.option(R.string.core_rhythm, R.string.core_rhythm_detail, rhythm, v -> toggleRhythm());
             panel.option(R.string.core_burst_enabled, R.string.core_burst_help, particles, v -> {
-                particles = !particles; prefs.edit().putBoolean("particles", particles).apply(); render();
+                particles = !particles; persistTheme(); render();
             });
             if (particles) {
                 LinearLayout demo = Ui.row(this), amount = Ui.column(this);
@@ -1011,7 +1012,7 @@ public final class MainActivity extends Activity {
                 demo.addView(amount,Ui.weight()); demo.addView(target,Ui.lp(Ui.dp(this,112),Ui.dp(this,112)));
                 panel.item(demo);
                 styleSlider(amount, R.string.core_burst_count, particleCount, 16, 96, 8, n -> {
-                    particleCount = n; prefs.edit().putInt("particlesCount", n).apply();
+                    particleCount = n; persistTheme();
                     if (!still()) PlayerMotion.burst(windowLayer, target, colors.accent, particleCount, 112);
                 });
                 amount.addView(Ui.ghost(this, getString(R.string.core_burst_demo), v -> {
@@ -1019,31 +1020,32 @@ public final class MainActivity extends Activity {
                 }));
             }
             panel.option(R.string.core_disc_style, 0, recordArtwork, v -> {
-                recordArtwork = !recordArtwork; prefs.edit().putBoolean("recordArtwork", recordArtwork).apply(); render();
+                recordArtwork = !recordArtwork; persistTheme(); render();
             });
             panel.option(R.string.core_player_left, 0, playerLeft, v -> {
-                playerLeft = !playerLeft; prefs.edit().putBoolean("playerLeft", playerLeft).apply(); render();
+                playerLeft = !playerLeft; persistTheme(); render();
             });
             LinearLayout artControls = Ui.column(this); panel.item(artControls);
             styleSlider(artControls, R.string.core_art_round, artworkRadius, 0, 64, 1, n -> {
-                artworkRadius = n; prefs.edit().putInt("artworkRadius", n).apply();
+                artworkRadius = n; persistTheme();
             });
             styleSlider(artControls, R.string.core_art_blur, artBlur, 0, 120, 1, n -> {
-                artBlur = n; prefs.edit().putInt("artBlur", n).apply();
+                artBlur = n; persistTheme();
                 refreshBlur();
             });
             styleSlider(artControls, R.string.core_art_alpha, artOpacity, 0, 50, 1, n -> {
-                artOpacity = n; prefs.edit().putInt("artOpacity", n).apply();
+                artOpacity = n; persistTheme();
             });
             panel.option(R.string.core_stage_vibrate, 0, haptic, v -> {
-                haptic = !haptic; feedback(v); prefs.edit().putBoolean("haptic", haptic).apply(); render();
+                haptic = !haptic; feedback(v); persistTheme(); render();
             });
             panel.option(R.string.core_stage_motion, 0, reduceMotion, v -> {
-                reduceMotion = !reduceMotion; prefs.edit().putBoolean("reduceMotion", reduceMotion).apply(); render();
+                reduceMotion = !reduceMotion; persistTheme(); render();
             });
             TextView reset = Ui.button(this,getString(R.string.core_reset),false,v -> resetArtwork());
             reset.setBackground(Ui.round(colors.secondary,8,this)); reset.setTextColor(colors.secondaryForeground);
             panel.item(reset);
+            panel.setSaveFailed(themeSaveFailed);
         } else if ("lyrics".equals(detailKey)) {
             content.addView(new LyricOptionsView(this, lyricStyle(), this::applyLyricStyle));
             content.addView(Ui.ghost(this, getString(R.string.core_reset), v -> {
@@ -1097,6 +1099,10 @@ public final class MainActivity extends Activity {
             content.addView(Ui.button(this, "导出本机数据", true, v -> backupDialog()));
         } else if ("about".equals(detailKey)) {
             content.addView(Ui.title(this, "云享社 3.5", 22));
+            try {
+                String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                content.addView(Ui.muted(this, "版本 " + version + " · 开发版", 13));
+            } catch (Exception ignored) { }
             content.addView(Ui.muted(this, "从第一首歌到今天，谢谢你一路陪伴。愿你每次打开这里，都能听见喜欢的音乐。", 14));
             content.addView(Ui.spacer(this, 10));
             content.addView(Ui.muted(this, "界面采用 SparkUI 风格资源，音频使用 Android MediaPlayer + MediaSession，支持网易云音乐与 OMSP。", 13));
@@ -1117,21 +1123,32 @@ public final class MainActivity extends Activity {
         playerLeft = haptic = reduceMotion = recordArtwork = rhythm = matchCover = false;
         neighbors = false; particles = true; playerSplit = LayoutRules.DEFAULT_SPLIT;
         artworkRadius = 24; artBlur = 78; artOpacity = 16; particleCount = 48;
-        prefs.edit().putBoolean("playerLeft",false).putFloat("playerSplit",(float)playerSplit)
-            .putBoolean("recordArtwork",false).putBoolean("neighbors",false).putBoolean("particles",true)
-            .putBoolean("reduceMotion",false).putBoolean("haptic",false).putInt("particlesCount",particleCount)
-            .putInt("artworkRadius",artworkRadius).putInt("artBlur",artBlur).putInt("artOpacity",artOpacity).apply();
         accent = "blue"; refreshBlur(); setMode("system");
+    }
+
+    /** Theme changes use commit so disk failure can surface the Core save_failed warning. */
+    private boolean persistTheme() {
+        boolean ok = prefs.edit()
+            .putString("mode", mode).putString("accent", accent)
+            .putBoolean("matchCover", matchCover).putBoolean("rhythm", rhythm)
+            .putBoolean("recordArtwork", recordArtwork).putBoolean("playerLeft", playerLeft)
+            .putBoolean("particles", particles).putBoolean("reduceMotion", reduceMotion)
+            .putBoolean("haptic", haptic).putBoolean("neighbors", false)
+            .putInt("artworkRadius", artworkRadius).putInt("artBlur", artBlur)
+            .putInt("artOpacity", artOpacity).putInt("particlesCount", particleCount)
+            .putFloat("playerSplit", (float)playerSplit).commit();
+        themeSaveFailed = !ok;
+        return ok;
     }
 
     private void setMode(String m) {
         mode = AppearanceRules.mode(m); colors = new Palette(AppearanceRules.dark(mode, isNight()), accent); Ui.colors = colors;
         getWindow().setStatusBarColor(Color.TRANSPARENT); getWindow().setNavigationBarColor(Color.TRANSPARENT);
-        saveState(); render();
+        persistTheme(); render();
     }
     private void setAccent(String a) {
         accent = AppearanceRules.accent(a); colors = new Palette(AppearanceRules.dark(mode, isNight()), accent); Ui.colors = colors;
-        saveState(); render();
+        persistTheme(); render();
     }
     private void applyEq(int preset) {
         eqPreset = preset;
@@ -1801,16 +1818,16 @@ public final class MainActivity extends Activity {
                     new AlertDialog.Builder(this).setTitle("外观").setSingleChoiceItems(modes, idx, (dd, w) -> {
                         mode = w == 1 ? "light" : w == 2 ? "dark" : "system";
                         colors = new Palette(AppearanceRules.dark(mode, isNight()), accent); Ui.colors = colors;
-                        saveState(); render(); dd.dismiss();
+                        persistTheme(); render(); dd.dismiss();
                     }).show();
                 } else if (which == 1) {
                     int idx = 0; for (int i = 0; i < accentVals.length; i++) if (accentVals[i].equals(accent)) idx = i;
                     new AlertDialog.Builder(this).setTitle("主题色").setSingleChoiceItems(accents, idx, (dd, w) -> {
                         accent = accentVals[w]; colors = new Palette(AppearanceRules.dark(mode, isNight()), accent); Ui.colors = colors;
-                        saveState(); render(); dd.dismiss();
+                        persistTheme(); render(); dd.dismiss();
                     }).show();
                 } else {
-                    matchCover = !matchCover; saveState(); render();
+                    matchCover = !matchCover; persistTheme(); render();
                 }
             }).show();
     }
@@ -2040,7 +2057,7 @@ public final class MainActivity extends Activity {
     /** The rhythm switch only asks for the runtime permission when the user turns it on. */
     private void toggleRhythm() {
         if (rhythm) {
-            rhythm = false; rhythmPermissionNotice = false; saveState();
+            rhythm = false; rhythmPermissionNotice = false; persistTheme();
             if (lyricsPane != null) lyricsPane.setRhythm(false);
             stopRhythmVisualizer();
             render();
@@ -2055,7 +2072,7 @@ public final class MainActivity extends Activity {
             setStatus(RhythmPermission.deniedMessage());
             return;
         }
-        rhythm = true; rhythmPermissionNotice = false; saveState();
+        rhythm = true; rhythmPermissionNotice = false; persistTheme();
         if (lyricsPane != null) lyricsPane.setRhythm(true);
         render();
         updateLyricsPane();
@@ -2067,13 +2084,13 @@ public final class MainActivity extends Activity {
         boolean granted = grantResults != null && grantResults.length > 0
             && grantResults[0] == PackageManager.PERMISSION_GRANTED && hasRecordAudioPermission();
         if (RhythmPermission.enableAfterResult(granted)) {
-            rhythm = true; rhythmPermissionNotice = false; saveState();
+            rhythm = true; rhythmPermissionNotice = false; persistTheme();
             setStatus("律动歌词已开启");
             if (lyricsPane != null) lyricsPane.setRhythm(true);
             render();
             updateLyricsPane();
         } else {
-            rhythm = false; rhythmPermissionNotice = false; saveState();
+            rhythm = false; rhythmPermissionNotice = false; persistTheme();
             setStatus(RhythmPermission.deniedMessage());
             if (lyricsPane != null) lyricsPane.setRhythm(false);
             stopRhythmVisualizer();
@@ -2084,7 +2101,7 @@ public final class MainActivity extends Activity {
     private void refreshRhythmPermission() {
         boolean granted = hasRecordAudioPermission();
         if (rhythm && !granted) {
-            rhythm = false; saveState();
+            rhythm = false; persistTheme();
             if (lyricsPane != null) lyricsPane.setRhythm(false);
             stopRhythmVisualizer();
             setStatus(RhythmPermission.deniedMessage());
@@ -2145,7 +2162,7 @@ public final class MainActivity extends Activity {
         rhythm = false; rhythmPermissionNotice = false;
         stopRhythmVisualizer();
         if (lyricsPane != null) lyricsPane.setRhythm(false);
-        if (changed) saveState();
+        if (changed) persistTheme();
         setStatus(message);
         if (changed) main.post(() -> { if (!isFinishing()) render(); });
     }
