@@ -1,0 +1,594 @@
+NEW app/src/main/java/zone/yby/edgemusic/LyricFiles.java
+NEW app/src/main/java/zone/yby/edgemusic/LyricFollow.java
+NEW app/src/main/java/zone/yby/edgemusic/LyricOptionsView.java
+CHANGED app/src/main/java/zone/yby/edgemusic/LyricParser.java
+NEW app/src/main/java/zone/yby/edgemusic/LyricPlaybackSample.java
+NEW app/src/main/java/zone/yby/edgemusic/LyricSources.java
+NEW app/src/main/java/zone/yby/edgemusic/LyricsPane.java
+CHANGED app/src/main/java/zone/yby/edgemusic/MainActivity.java
+--- previous/app/src/main/java/zone/yby/edgemusic/MainActivity.java
+
++++ current/app/src/main/java/zone/yby/edgemusic/MainActivity.java
+
+@@ -71,6 +71,7 @@
+
+     private long listeningTicket;
+     private long suppressedListeningTicket = Long.MIN_VALUE;
+     private boolean playerReady;
++    private String playbackPhase = "paused";
+     private boolean playbackCompleted;
+     private boolean seeking;
+     private boolean historyEnabled = true;
+@@ -83,6 +84,16 @@
+
+     private final List<Entry> discoveryPicks = new ArrayList<>();
+     private final List<Entry> discoveryCharts = new ArrayList<>();
+     private final List<LyricParser.Line> lyricLines = new ArrayList<>();
++    private LyricFiles lyricFiles;
++    private Entry lyricImportTarget;
++    private boolean importingLyrics;
++    private String lyricState = "waiting";
++    private int lyricRequest;
++    private int lyricRevision;
++    private String renderedLyricKey = "";
++    private LyricParser.LyricText omspLyrics = new LyricParser.LyricText();
++    private long sampledPosition;
++    private long sampledAt;
+     private final HashSet<String> hearts = new HashSet<>();
+     private final Map<String, Entry> localTracks = new HashMap<>();
+     private final Map<String, Boolean> selectedSources = new HashMap<>();
+@@ -130,6 +141,9 @@
+
+     private boolean lyricCentered = false;
+     private boolean lyricStill = false;
+     private boolean lyricSweep = true;
++    private double lyricMass = 0.3;
++    private double lyricStiffness = 200;
++    private double lyricDamping = 15;
+     private boolean fadeAudio = false;
+     private boolean mixAudio = false;
+     private boolean resumeOnFocus = false;
+@@ -189,7 +203,8 @@
+
+     private LinearLayout headerBar;
+     private LinearLayout bottomNav;
+     private LinearLayout miniBar;
+-    private LinearLayout lyricsBox;
++    private FrameLayout lyricsHost;
++    private LyricsPane lyricsPane;
+     private LinearLayout contentHost;
+     private FrameLayout windowLayer;
+     private MaxWidthFrame foreground;
+@@ -223,6 +238,7 @@
+
+         active = this;
+         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+         queueStore = new QueueStore(getFilesDir());
++        lyricFiles = new LyricFiles(getFilesDir());
+         readState();
+         colors = new Palette("dark".equals(mode) || ("system".equals(mode) && isNight()), accent);
+         Ui.colors = colors;
+@@ -242,6 +258,7 @@
+
+     @Override protected void onPause() {
+         foregroundVisible = false;
+         if (playerArtwork != null) playerArtwork.setRunning(false);
++        updateLyricsPane();
+         flushListening();
+         saveQueue();
+         super.onPause();
+@@ -250,6 +267,7 @@
+
+     @Override protected void onResume() {
+         super.onResume(); foregroundVisible = true;
+         if (playerArtwork != null) playerArtwork.setRunning(!reduceMotion && media != null && playerReady && media.isPlaying());
++        if (media != null && playerReady) refreshPlaybackPosition(false); else updateLyricsPane();
+     }
+ 
+     @Override public void onConfigurationChanged(android.content.res.Configuration configuration) {
+@@ -282,6 +300,16 @@
+
+         lyricCentered = prefs.getBoolean("lyricCentered", false);
+         lyricStill = prefs.getBoolean("lyricStill", false);
+         lyricSweep = prefs.getBoolean("lyricSweep", true);
++        lyricMass = prefs.getFloat("lyricMass", 0.3f);
++        lyricMass = Math.round(lyricMass * 100) / 100d;
++        lyricStiffness = prefs.getFloat("lyricStiffness", 200);
++        lyricDamping = prefs.getFloat("lyricDamping", 15);
++        if (!Double.isFinite(lyricMass) || lyricMass < 0.2 || lyricMass > 0.5) lyricMass = 0.3;
++        if (!Double.isFinite(lyricStiffness) || lyricStiffness < 100 || lyricStiffness > 320) lyricStiffness = 200;
++        if (!Double.isFinite(lyricDamping) || lyricDamping < 8 || lyricDamping > 30) lyricDamping = 15;
++        if (lyricSize != 19 && lyricSize != 23 && lyricSize != 28) lyricSize = 23;
++        if (lyricGap != 35 && lyricGap != 60 && lyricGap != 85) lyricGap = 60;
++        if (!"0".equals(lyricSecondary) && !"1".equals(lyricSecondary) && !"2".equals(lyricSecondary)) lyricSecondary = "1";
+         fadeAudio = prefs.getBoolean("fadeAudio", false);
+         mixAudio = prefs.getBoolean("mixAudio", false);
+         resumeOnFocus = prefs.getBoolean("resumeOnFocus", false);
+@@ -331,6 +359,8 @@
+
+                 .putString("lyricSecondary", lyricSecondary).putInt("lyricSize", lyricSize)
+                 .putInt("lyricGap", lyricGap).putBoolean("lyricCentered", lyricCentered)
+                 .putBoolean("lyricStill", lyricStill).putBoolean("lyricSweep", lyricSweep)
++                .putFloat("lyricMass", (float) lyricMass).putFloat("lyricStiffness", (float) lyricStiffness)
++                .putFloat("lyricDamping", (float) lyricDamping)
+                 .putBoolean("fadeAudio", fadeAudio).putBoolean("mixAudio", mixAudio)
+                 .putBoolean("resumeOnFocus", resumeOnFocus).putBoolean("autoFill", autoFill)
+                 .putBoolean("historyEnabled", historyEnabled)
+@@ -406,6 +436,8 @@
+
+         mainPane.addView(fullPlayerContent, new FrameLayout.LayoutParams(-1, -1));
+         queueHost = new FrameLayout(this);
+         mainPane.addView(queueHost, new FrameLayout.LayoutParams(-1, -1));
++        lyricsHost = new FrameLayout(this);
++        mainPane.addView(lyricsHost, new FrameLayout.LayoutParams(-1, -1));
+         contentHost.addView(mainPane, new LinearLayout.LayoutParams(0, -1, 1));
+         splitHandle = new SplitHandleView(this, new SplitHandleView.Actions() {
+             @Override public void start() {
+@@ -496,9 +528,10 @@
+
+             settingsScroll.setLayoutParams(params);
+         }
+         sideHost.setVisibility(presentation.sidePlayer ? View.VISIBLE : View.GONE);
+-        scroll.setVisibility("player".equals(presentation.pane) || "queue".equals(presentation.pane) ? View.GONE : View.VISIBLE);
++        scroll.setVisibility("player".equals(presentation.pane) || "queue".equals(presentation.pane) || "lyrics".equals(presentation.pane) ? View.GONE : View.VISIBLE);
+         fullPlayerContent.setVisibility("player".equals(presentation.pane) ? View.VISIBLE : View.GONE);
+         queueHost.setVisibility("queue".equals(presentation.pane) ? View.VISIBLE : View.GONE);
++        lyricsHost.setVisibility("lyrics".equals(presentation.pane) ? View.VISIBLE : View.GONE);
+         splitHandle.setVisibility(presentation.sidePlayer ? View.VISIBLE : View.GONE);
+         splitHandle.setColors(colors.muted, colors.accent);
+         if (presentation.sidePlayer) sizeSidePlayer();
+@@ -670,8 +703,11 @@
+
+         content.removeAllViews();
+         fullPlayerContent.removeAllViews();
+         if (!"queue".equals(presentation.pane)) { queuePane = null; queueHost.removeAllViews(); }
++        if (!"lyrics".equals(presentation.pane) && lyricsPane != null) {
++            lyricsPane.release(); lyricsPane = null; lyricsHost.removeAllViews(); renderedLyricKey = "";
++        }
+         content.setPadding(0, 0, 0, Ui.dp(this, presentation.settings ? 28 : 0)); content.setBackground(null);
+-        progress = null; timeLabel = null; durationLabel = null; playerLyricLine = null; lyricsBox = null;
++        progress = null; timeLabel = null; durationLabel = null; playerLyricLine = null;
+         draggingProgress = false;
+         if ("stage".equals(currentScreen)) { renderStage(); return; }
+         if ("clock".equals(currentScreen)) { renderClock(); return; }
+@@ -798,23 +834,12 @@
+
+                 reduceMotion = !reduceMotion; prefs.edit().putBoolean("reduceMotion", reduceMotion).apply(); render();
+             }));
+         } else if ("lyrics".equals(detailKey)) {
+-            content.addView(Ui.label(this, "歌词显示"));
+-            content.addView(Ui.button(this, "原文" + ("0".equals(lyricSecondary) ? "  ✓" : ""), "0".equals(lyricSecondary), v -> { lyricSecondary = "0"; saveState(); render(); }), Ui.lp(-1, -2));
+-            content.addView(Ui.button(this, "翻译" + ("1".equals(lyricSecondary) ? "  ✓" : ""), "1".equals(lyricSecondary), v -> { lyricSecondary = "1"; saveState(); render(); }), Ui.lp(-1, -2));
+-            content.addView(Ui.button(this, "音译" + ("2".equals(lyricSecondary) ? "  ✓" : ""), "2".equals(lyricSecondary), v -> { lyricSecondary = "2"; saveState(); render(); }), Ui.lp(-1, -2));
+-            content.addView(Ui.button(this, (lyricCentered ? "✓ " : "") + "歌词居中", lyricCentered, v -> { lyricCentered = !lyricCentered; saveState(); render(); }));
+-            content.addView(Ui.spacer(this, 8));
+-            content.addView(Ui.label(this, "歌词字号"));
+-            for (String[] s : new String[][]{{"19", "紧凑"}, {"23", "标准"}, {"28", "大字"}}) {
+-                content.addView(Ui.button(this, s[1] + (String.valueOf(lyricSize).equals(s[0]) ? "  ✓" : ""), String.valueOf(lyricSize).equals(s[0]), v -> { lyricSize = Integer.parseInt(s[0]); saveState(); render(); }), Ui.lp(-1, -2));
+-            }
+-            content.addView(Ui.label(this, "歌词行距"));
+-            for (String[] s : new String[][]{{"35", "紧凑"}, {"60", "标准"}, {"85", "宽松"}}) {
+-                content.addView(Ui.button(this, s[1] + (String.valueOf(lyricGap).equals(s[0]) ? "  ✓" : ""), String.valueOf(lyricGap).equals(s[0]), v -> { lyricGap = Integer.parseInt(s[0]); saveState(); render(); }), Ui.lp(-1, -2));
+-            }
+-            content.addView(Ui.spacer(this, 8));
+-            content.addView(Ui.button(this, (lyricSweep ? "✓ " : "") + "逐字渐进高亮", lyricSweep, v -> { lyricSweep = !lyricSweep; saveState(); render(); }));
+-            content.addView(Ui.button(this, (lyricStill ? "✓ " : "") + "减弱歌词动效", lyricStill, v -> { lyricStill = !lyricStill; saveState(); render(); }));
++            content.addView(new LyricOptionsView(this, lyricStyle(), this::applyLyricStyle));
++            content.addView(Ui.ghost(this, getString(R.string.core_reset), v -> {
++                LyricsPane.Style reset = new LyricsPane.Style();
++                reset.secondary = Integer.parseInt(lyricSecondary); reset.reduceMotion = reduceMotion;
++                applyLyricStyle(reset); render();
++            }));
+         } else if ("play".equals(detailKey)) {
+             content.addView(Ui.button(this, (autoFill ? "✓ " : "") + "推荐自动续播", autoFill, v -> { autoFill = !autoFill; saveState(); render(); }));
+             content.addView(Ui.button(this, (resumeOnFocus ? "✓ " : "") + "中断后继续播放", resumeOnFocus, v -> { resumeOnFocus = !resumeOnFocus; saveState(); render(); }));
+@@ -1323,8 +1348,39 @@
+
+         startActivityForResult(intent, 1001);
+     }
+ 
++    private void pickLyrics(Entry track) {
++        if (track == null || !"local".equals(track.provider) || importingLyrics || lyricImportTarget != null) return;
++        lyricImportTarget = Entry.fromJson(track.toJson());
++        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
++        intent.addCategory(Intent.CATEGORY_OPENABLE); intent.setType("*/*");
++        // Document providers disagree about .lrc MIME types; validate the copied contents,
++        // rather than hiding valid application/x-lrc or vendor-specific documents.
++        try { startActivityForResult(intent, 1002); }
++        catch (android.content.ActivityNotFoundException e) { lyricImportTarget = null; setStatus("没有可用的文件选择器"); }
++    }
++
+     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+         super.onActivityResult(requestCode, resultCode, data);
++        if (requestCode == 1002) {
++            final Entry target = lyricImportTarget; lyricImportTarget = null;
++            if (target == null || resultCode != RESULT_OK || data == null || data.getData() == null) return;
++            final Uri uri = data.getData(); importingLyrics = true;
++            pool.execute(() -> {
++                boolean success = false;
++                try (java.io.InputStream stream = getContentResolver().openInputStream(uri)) {
++                    String text = LyricFiles.readLrc(stream);
++                    lyricFiles.write(target.provider, target.owner, target.kind, target.id, text); success = true;
++                } catch (Exception ignored) { }
++                final boolean saved = success;
++                main.post(() -> {
++                    importingLyrics = false;
++                    if (isFinishing() || isDestroyed()) return;
++                    setStatus(saved ? "已关联本地 LRC 歌词" : "歌词关联失败：请使用有效的 UTF-8 LRC，文件不超过512 KiB");
++                    if (saved && sameLyricTrack(target, currentTrack())) fetchLyrics(currentTrack());
++                });
++            });
++            return;
++        }
+         if (requestCode == 1001 && resultCode == RESULT_OK && data != null && data.getData() != null) {
+             Uri uri = data.getData(); getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+             String name = "本地音频";
+@@ -1792,49 +1848,80 @@
+
+     }
+ 
+     private void renderLyrics() {
++        String key = (currentTrack() == null ? "" : currentTrack().identity()) + ":" + lyricRevision;
++        boolean preserve = key.equals(renderedLyricKey) && lyricsPane != null;
++        boolean browsing = preserve && lyricsPane.browsing();
++        int first = preserve ? lyricsPane.firstIndex() : -1;
++        int offset = preserve ? lyricsPane.firstOffset() : 0;
++        if (lyricsPane != null) lyricsPane.release();
++        lyricsPane = new LyricsPane(this, colors, lyricLines, currentTrack(), lyricStyle(), new LyricsPane.Actions() {
++            @Override public void close() { closeLyrics(); }
++            @Override public void options() { showLyricOptions(); }
++            @Override public void stage() { openStage(); }
++            @Override public void queue() { toggleQueue(); }
++            @Override public void step(int delta) { playRelative(delta); }
++            @Override public void toggle() { togglePlayback(); }
++            @Override public void seek(long position) { seekTo(position); }
++            @Override public void retry() { Entry track = currentTrack(); if (track != null) fetchLyrics(track); }
++        });
++        renderedLyricKey = key;
++        lyricsHost.removeAllViews(); lyricsHost.addView(lyricsPane, new FrameLayout.LayoutParams(-1, -1));
++        lyricsPane.setBrowsing(browsing);
++        if (first >= 0) lyricsPane.restore(first, offset);
++        updateLyricsPane();
++    }
++
++    private LyricsPane.Style lyricStyle() {
++        LyricsPane.Style style = new LyricsPane.Style();
++        style.size = lyricSize; style.gap = lyricGap; style.secondary = Integer.parseInt(lyricSecondary);
++        style.centered = lyricCentered; style.still = lyricStill; style.sweep = lyricSweep;
++        style.reduceMotion = reduceMotion; style.mass = lyricMass;
++        style.stiffness = lyricStiffness; style.damping = lyricDamping;
++        return style;
++    }
++
++    private void applyLyricStyle(LyricsPane.Style style) {
++        lyricSize = style.size; lyricGap = style.gap; lyricSecondary = String.valueOf(style.secondary);
++        lyricCentered = style.centered; lyricStill = style.still; lyricSweep = style.sweep;
++        lyricMass = style.mass; lyricStiffness = style.stiffness; lyricDamping = style.damping;
++        saveState();
++        if (presentation != null && "lyrics".equals(presentation.pane)) renderLyrics();
++    }
++
++    private void updateLyricsPane() {
++        if (lyricsPane == null) return;
++        boolean playing = false;
++        try { playing = media != null && playerReady && media.isPlaying(); } catch (IllegalStateException ignored) { }
++        lyricsPane.updatePlaybackPhase(playbackPhase);
++        lyricsPane.update(sampledPosition, currentDuration, playing, playerReady, canStep(-1), canStep(1),
++            lyricState, sampledAt, foregroundVisible);
++    }
++
++    private boolean canStep(int delta) {
++        if (currentTrack() == null) return false;
++        int target = playbackOrder.target(playMode, queue.size(), currentIndex, delta);
++        return target >= 0 && target != currentIndex;
++    }
++
++    private void showLyricOptions() {
++        final android.app.Dialog dialog = new android.app.Dialog(this);
++        LinearLayout sheet = Ui.column(this);
++        int padding = Ui.dp(this, 18); sheet.setPadding(padding, padding, padding, padding);
++        sheet.setBackground(Ui.round(colors.surface, 24, this));
+         LinearLayout head = Ui.row(this);
+-        head.addView(Ui.ghost(this, "‹ 返回", v -> closeLyrics()), Ui.lp(-2, -2));
+-        head.addView(Ui.title(this, currentTrack() == null ? "歌词" : currentTrack().title, 18), Ui.weight());
+-        content.addView(head);
+-        content.addView(Ui.spacer(this, 8));
+-        LinearLayout toolbar = Ui.row(this);
+-        toolbar.addView(Ui.button(this, "原文", "0".equals(lyricSecondary), v -> { lyricSecondary = "0"; saveState(); renderLyricLines(); }), Ui.weight());
+-        toolbar.addView(Ui.button(this, "翻译", "1".equals(lyricSecondary), v -> { lyricSecondary = "1"; saveState(); renderLyricLines(); }), Ui.weight());
+-        toolbar.addView(Ui.button(this, "音译", "2".equals(lyricSecondary), v -> { lyricSecondary = "2"; saveState(); renderLyricLines(); }), Ui.weight());
+-        toolbar.addView(Ui.button(this, lyricCentered ? "居中 ✓" : "居中", lyricCentered, v -> { lyricCentered = !lyricCentered; saveState(); render(); }), Ui.weight());
+-        content.addView(toolbar);
+-        content.addView(Ui.spacer(this, 8));
+-        if (lyricLines.isEmpty()) content.addView(Ui.muted(this, "播放后显示歌词。", 14));
+-        lyricsBox = Ui.column(this);
+-        renderLyricLines();
+-        content.addView(lyricsBox);
+-        content.addView(Ui.spacer(this, 12));
+-        content.addView(Ui.button(this, media != null && media.isPlaying() ? "暂停" : "播放", true, v -> togglePlayback()));
+-    }
+-
+-    private void renderLyricLines() {
+-        if (lyricsBox == null) return;
+-        lyricsBox.removeAllViews();
+-        for (int i = 0; i < lyricLines.size(); i++) {
+-            LyricParser.Line line = lyricLines.get(i);
+-            boolean active = i == lyricActive;
+-            float size = Math.max(14, lyricSize - (active ? 0 : 3));
+-            TextView t = Ui.text(this, line.text, size, active ? colors.accent : colors.muted, active);
+-            t.setGravity(lyricCentered ? Gravity.CENTER : Gravity.START);
+-            int vertical = (int) (lyricSize * lyricGap / 100f);
+-            t.setPadding(Ui.dp(this, 12), Ui.dp(this, vertical), Ui.dp(this, 12), Ui.dp(this, vertical));
+-            final int idx = i;
+-            t.setOnClickListener(v -> seekTo(line.start));
+-            lyricsBox.addView(t);
+-            if (!"0".equals(lyricSecondary)) {
+-                String aux = "2".equals(lyricSecondary) ? line.phonetic : line.translation;
+-                if (!aux.isEmpty()) {
+-                    TextView tr = Ui.text(this, aux, Math.max(12, lyricSize * 0.68f), colors.muted, false);
+-                    tr.setGravity(lyricCentered ? Gravity.CENTER : Gravity.START);
+-                    tr.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), Ui.dp(this, 8));
+-                    lyricsBox.addView(tr);
+-                }
+-            }
++        head.addView(Ui.title(this, getString(R.string.core_settings_lyrics), 18), Ui.weight());
++        head.addView(Ui.ghost(this, "×", v -> dialog.dismiss())); sheet.addView(head);
++        ScrollView options = paneScroll();
++        options.addView(new LyricOptionsView(this, lyricStyle(), this::applyLyricStyle));
++        sheet.addView(options, new LinearLayout.LayoutParams(-1, 0, 1));
++        dialog.setContentView(sheet);
++        dialog.show();
++        android.view.Window window = dialog.getWindow();
++        if (window != null) {
++            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
++            window.setGravity(Gravity.BOTTOM);
++            int height = (int) ((windowLayer.getHeight() > 0 ? windowLayer.getHeight() : getResources().getDisplayMetrics().heightPixels) * .52);
++            window.setLayout(-1, Math.max(Ui.dp(this, 180), height));
+         }
+     }
+ 
+@@ -2204,13 +2291,16 @@
+
+     }
+ 
+     private void songMenu(Entry e) {
+-        new AlertDialog.Builder(this).setTitle(e.title).setItems(new String[]{"下一首播放", "加/取消红心", "加入/移出本机歌单", "下载歌曲", "查看歌手", "查看专辑"}, (d, w) -> {
++        List<String> options = new ArrayList<>(java.util.Arrays.asList("下一首播放", "加/取消红心", "加入/移出本机歌单", "下载歌曲", "查看歌手", "查看专辑"));
++        if ("local".equals(e.provider)) options.add(getString(R.string.core_lrc_import));
++        new AlertDialog.Builder(this).setTitle(e.title).setItems(options.toArray(new String[0]), (d, w) -> {
+             if (w == 0) playNext(e);
+             else if (w == 1) toggleHeart(e);
+             else if (w == 2) addToPlaylist(e);
+             else if (w == 3) resolveAndDownload(e);
+             else if (w == 4 && !e.artistId.isEmpty()) openDetail(new Entry(e.provider, e.owner, "artists", e.artistId, e.artistNames.isEmpty() ? e.subtitle : e.artistNames, ""));
+             else if (w == 5 && !e.albumId.isEmpty()) openDetail(new Entry(e.provider, e.owner, "albums", e.albumId, e.albumName, e.artistNames));
++            else if (w == 6 && "local".equals(e.provider)) pickLyrics(e);
+         }).show();
+     }
+ 
+@@ -2373,23 +2463,31 @@
+
+             pendingSeekKey = ""; pendingSeekMs = 0; pendingSeekIndex = -1;
+         }
+         lyricLines.clear(); lyricActive = -1; currentLyricText = ""; currentDuration = 0;
++        lyricRequest++; lyricRevision++; lyricState = "waiting"; playbackPhase = "loading";
++        omspLyrics = new LyricParser.LyricText(); sampledPosition = 0; sampledAt = SystemClock.uptimeMillis();
+         setStatus("正在解析播放地址");
+         saveQueue();
++        render();
++        final String credential = cookie, endpoint = omspEndpoint, token = omspToken;
+         pool.execute(() -> {
+             String url = "";
++            LyricParser.LyricText embedded = new LyricParser.LyricText();
+             try {
+                 if ("local".equals(track.provider)) url = track.localPath;
+-                else if ("omsp".equals(track.provider) && OmspClient.validEndpoint(omspEndpoint)) {
+-                    JSONObject d = new OmspClient(omspEndpoint, omspToken).detail(track.id, track.owner.isEmpty() ? "0" : track.owner, "320000");
++                else if ("omsp".equals(track.provider) && OmspClient.validEndpoint(endpoint)) {
++                    JSONObject d = new OmspClient(endpoint, token).detail(track.id, track.owner.isEmpty() ? "0" : track.owner, "320000");
+                     JSONObject meta = d.optJSONObject("meta"); if (meta == null) meta = d;
+                     url = meta.optString("url", "");
++                    embedded = LyricSources.fields(lyricMap(meta.optJSONObject("lyric")));
+                     if (meta.optJSONObject("freeTrialInfo") != null) url = "";
+-                } else url = new NetEaseClient(cookie).playbackUrl(track.id, level);
++                } else url = new NetEaseClient(credential).playbackUrl(track.id, level);
+             } catch (Exception ignored) {}
+             final String result = url;
++            final LyricParser.LyricText words = embedded;
+             main.post(() -> {
+                 if (generation != playbackGeneration) return;
+-                if (result == null || result.isEmpty()) { setStatus("播放失败，请重试或选择其他歌曲。"); render(); return; }
++                if (result == null || result.isEmpty()) { playbackPhase = "failed"; setStatus("播放失败，请重试或选择其他歌曲。"); render(); return; }
++                omspLyrics = words;
+                 preparePlayer(track, result);
+             });
+         });
+@@ -2410,6 +2508,7 @@
+
+                 if (p != media || generation != playbackGeneration) return;
+                 playerReady = true; playbackCompleted = false; playingEntry = track; listeningTicket = generation;
+                 p.start();
++                playbackPhase = "playing";
+                 currentDuration = p.getDuration();
+                 playbackProgress.anchor(p.getCurrentPosition(), SystemClock.elapsedRealtime(), true);
+                 if (track.identity().equals(pendingSeekKey) && pendingSeekMs > 0) {
+@@ -2441,8 +2540,10 @@
+
+             media.setOnCompletionListener(p -> {
+                 if (p != media || generation != playbackGeneration) return;
+                 playbackCompleted = true;
++                playbackPhase = "ended";
+                 recordListening(true); flushListening();
+                 main.removeCallbacks(progressTicker);
++                refreshPlaybackPosition(true);
+                 updateMediaState(false);
+                 PlaybackService.update(MainActivity.this, track.title, track.subtitle, false);
+                 if ("single".equals(playMode) && !singleNext) { playAt(currentIndex); return; }
+@@ -2454,10 +2555,11 @@
+
+             media.setOnErrorListener((p, what, extra) -> {
+                 if (p != media || generation != playbackGeneration) return true;
+                 releasePlayer(); PlaybackService.stop(MainActivity.this);
++                playbackPhase = "failed";
+                 setStatus("播放器错误：" + what + "/" + extra); render(); return true;
+             });
+             media.prepareAsync();
+-        } catch (Exception e) { setStatus("播放器初始化失败：" + e.getMessage()); releasePlayer(); }
++        } catch (Exception e) { setStatus("播放器初始化失败：" + e.getMessage()); releasePlayer(); playbackPhase = "failed"; render(); }
+     }
+ 
+     private final Runnable progressTicker = new Runnable() {
+@@ -2467,7 +2569,7 @@
+
+                 recordListening(false);
+                 refreshPlaybackPosition(false);
+             } catch (Exception ignored) {}
+-            if (media != null && playerReady && media.isPlaying()) main.postDelayed(this, 500);
++            if (media != null && playerReady && media.isPlaying()) main.postDelayed(this, 250);
+         }
+     };
+ 
+@@ -2479,38 +2581,73 @@
+
+             long duration = media.getDuration();
+             if (duration > 0) currentDuration = duration;
+         } catch (IllegalStateException ignored) { return; }
++        position = LyricPlaybackSample.position(position, currentDuration, playbackPhase);
++        sampledPosition = position; sampledAt = SystemClock.uptimeMillis();
+         if (progress != null && !draggingProgress) progress.setProgress(currentDuration > 0 ? (int) (position * 1000 / currentDuration) : 0);
+         if (timeLabel != null && !draggingProgress) timeLabel.setText(LyricParser.formatMillis(position));
+         if (durationLabel != null) durationLabel.setText(LyricParser.formatMillis(currentDuration));
+         int index = LyricParser.lineAt(lyricLines, position);
+-        String text = index >= 0 && index < lyricLines.size() ? lyricLines.get(index).text : "";
++        LyricParser.Line held = LyricParser.heldCue(lyricLines, position);
++        String text = held == null ? "" : held.text;
+         if (forceLyrics || index != lyricActive || !text.equals(currentLyricText)) {
+             lyricActive = index; currentLyricText = text;
+-            if ("lyrics".equals(currentScreen)) renderLyricLines();
+             updatePlayerLyricPreview();
+         }
++        updateLyricsPane();
+     }
+ 
+     private void fetchLyrics(final Entry track) {
+-        if ("local".equals(track.provider)) return;
+         final int generation = playbackGeneration;
++        final int request = ++lyricRequest;
++        final String credential = cookie;
++        final LyricParser.LyricText embedded = omspLyrics;
++        lyricState = "loading"; updateLyricsPane();
+         pool.execute(() -> {
+             final List<LyricParser.Line> lines = new ArrayList<>();
++            String state;
+             try {
+-                if ("netease".equals(track.provider)) {
+-                    JSONObject lrc = new NetEaseClient(cookie).lyrics(track.id);
+-                    String normal = lrc.optJSONObject("lrc") == null ? "" : lrc.optJSONObject("lrc").optString("lyric", "");
+-                    String trans = lrc.optJSONObject("tlyric") == null ? "" : lrc.optJSONObject("tlyric").optString("lyric", "");
+-                    lines.addAll(LyricParser.parse(normal));
+-                    LyricParser.attachAux(lines, LyricParser.parse(trans), false);
+-                }
+-            } catch (Exception ignored) {}
++                LyricParser.LyricText text = new LyricParser.LyricText();
++                if ("local".equals(track.provider)) {
++                    text.normal = lyricFiles.read(track.provider, track.owner, track.kind, track.id);
++                } else if ("netease".equals(track.provider)) {
++                    JSONObject lrc = new NetEaseClient(credential).lyrics(track.id);
++                    if (lrc.has("code") && lrc.optInt("code") != 200) throw new IllegalStateException("lyric_response");
++                    text = LyricSources.netease(lyricMap(lrc));
++                } else if ("omsp".equals(track.provider)) text = embedded;
++                lines.addAll(LyricParser.build(text));
++                state = lines.isEmpty() ? "empty" : "ready";
++            } catch (Exception ignored) { state = "error"; }
++            final String resultState = state;
+             main.post(() -> {
+-                if (generation != playbackGeneration) return;
+-                lyricLines.clear(); lyricLines.addAll(lines); lyricActive = -1;
++                if (generation != playbackGeneration || request != lyricRequest || !sameLyricTrack(track, currentTrack())) return;
++                lyricLines.clear(); lyricLines.addAll(lines); lyricActive = -1; lyricRevision++; lyricState = resultState;
+                 refreshPlaybackPosition(true);
++                if (presentation != null && "lyrics".equals(presentation.pane)) renderLyrics();
+             });
+         });
++    }
++
++    /** Preserve strings only, without JSONObject.optString coercing provider numbers/nulls. */
++    private static Map<String, Object> lyricMap(JSONObject object) {
++        Map<String, Object> values = new HashMap<>();
++        if (object == null) return values;
++        java.util.Iterator<String> keys = object.keys();
++        while (keys.hasNext()) {
++            String key = keys.next(); Object value = object.opt(key);
++            if (value instanceof String) values.put(key, value);
++            else if (value instanceof JSONObject) {
++                Map<String, Object> nested = new HashMap<>();
++                Object text = ((JSONObject) value).opt("lyric");
++                if (text instanceof String) nested.put("lyric", text);
++                values.put(key, nested);
++            }
++        }
++        return values;
++    }
++
++    private static boolean sameLyricTrack(Entry a, Entry b) {
++        return a != null && b != null && a.provider.equals(b.provider) && a.owner.equals(b.owner)
++            && a.kind.equals(b.kind) && a.id.equals(b.id);
+     }
+ 
+     private void updatePlayerLyricPreview() {
+@@ -2754,7 +2891,8 @@
+
+         if (media != null && playerReady && media.isPlaying()) {
+             flushListening();
+             if (fadeAudio) { try { media.setVolume(0.3f, 0.3f); } catch (Exception ignored) {} }
+-            media.pause(); updateMediaState(false); saveQueue(); render(); setStatus("已暂停");
++            media.pause(); playbackPhase = "paused"; refreshPlaybackPosition(false);
++            updateMediaState(false); saveQueue(); render(); setStatus("已暂停");
+             playbackProgress.anchor(media.getCurrentPosition(), SystemClock.elapsedRealtime(), false);
+             main.removeCallbacks(progressTicker);
+             Entry current = currentTrack();
+@@ -2767,7 +2905,8 @@
+
+         if (media != null && playerReady) {
+             if (media.isPlaying()) return;
+             playbackProgress.anchor(media.getCurrentPosition(), SystemClock.elapsedRealtime(), true);
+-            media.start(); updateMediaState(true); saveQueue(); render(); setStatus("正在播放");
++            media.start(); playbackPhase = "playing"; refreshPlaybackPosition(false);
++            updateMediaState(true); saveQueue(); render(); setStatus("正在播放");
+             main.removeCallbacks(progressTicker); main.post(progressTicker);
+             Entry current = currentTrack();
+             PlaybackService.update(this, current == null ? "云享社" : current.title,
+@@ -2785,17 +2924,20 @@
+
+                 // Carry the user's seek through that rebuild instead of silently starting at zero.
+                 pendingSeekKey = currentTrack().identity(); pendingSeekMs = target; pendingSeekIndex = currentIndex;
+             }
++            if ("ended".equals(playbackPhase)) playbackPhase = "paused";
+             media.seekTo((int) target);
+         }
+     }
+ 
+     private void releasePlayer() {
+         flushListening();
++        playbackGeneration++; lyricRequest++; playbackPhase = "paused";
+         main.removeCallbacks(progressTicker);
+         playerReady = false; playbackCompleted = false; seeking = false; playingEntry = null;
+         playbackProgress.reset();
+         if (equalizer != null) { try { equalizer.release(); } catch (Exception ignored) {} equalizer = null; }
+         if (media != null) { try { media.stop(); } catch (Exception ignored) {} media.release(); media = null; }
++        updateLyricsPane();
+         updateMediaState(false);
+     }
+ 
+@@ -2883,6 +3025,7 @@
+
+         if (active == this) active = null;
+         playbackGeneration++; searchGeneration++; detailGeneration++; feedGeneration++; loginAttempt++;
+         saveQueue(); releasePlayer();
++        if (lyricsPane != null) { lyricsPane.release(); lyricsPane = null; }
+         if (mediaSession != null) { mediaSession.setActive(false); mediaSession.release(); mediaSession = null; }
+         main.removeCallbacksAndMessages(null);
+         PlaybackService.setCommands(null); PlaybackService.stop(this); pool.shutdownNow(); super.onDestroy();
+CHANGED app/src/main/java/zone/yby/edgemusic/NetEaseClient.java
+NEW app/src/main/java/zone/yby/edgemusic/SweepTiming.java
+NEW app/src/main/java/zone/yby/edgemusic/WordSweepView.java

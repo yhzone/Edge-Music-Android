@@ -1,0 +1,696 @@
+--- previous/PARITY-AUDIT.md
++++ current/PARITY-AUDIT.md
+@@ -6 +6,9 @@
+-## 0. 当前修订：3.5.0-android.10-dev / 30005010
++## 0. 当前修订：3.5.0-android.11-dev / 30005011
++
++用户确认 .10 可登录，点歌后停在“正在解析播放地址”。原版 [OMSP 播放请求](</root/workspace/EdgeMusic-Core/entry/src/main/ets/music/Libraries.ets#L184-L190>)将账号 ID 和曲库归属分开；[直连播放](</root/workspace/EdgeMusic-Core/entry/src/main/ets/music/Libraries.ets#L412-L417>)取 `data[0].url`。旧安卓将空归属作为 0 传给 OMSP，并固定音质；直连未登录时仍会混入匿名搜索结果。旧提示也无法区分请求阻塞和播放器未准备好。不能据此断定用户遇到的是其中哪一种。
++
++[请求参数](</root/workspace/EdgeMusic-Android/app/src/main/java/zone/yby/edgemusic/StreamRequest.java>)按来源取凭证和账号，缺少 OMSP UID 时查询当前服务；[解析器](</root/workspace/EdgeMusic-Android/app/src/main/java/zone/yby/edgemusic/StreamResolver.java>)不跨线路回退。旧会话兼容空归属，无法追溯历史上同一位置的不同账号；新登录会更新本地归属标识，重新登录同账号也会令旧条目失效。完整多服务身份迁移仍待做。Android 直连并非原 `ncmapi` 的逐字节移植。
++
++获取地址和准备播放分别计时。播放请求不再与列表加载共享执行器；暂停、超时、切歌及销毁使旧回调失效。虚构响应和定时器测试不能替代 MediaPlayer、后台通知及真实账号联调。待复测实际出声、切歌、加载时暂停、断网超时与恢复；本版不作为端到端通过证据。
++
++## 历史修订：3.5.0-android.10-dev / 30005010
+--- previous/README.md
++++ current/README.md
+@@ -5 +5,9 @@
+-当前源码为 **`3.5.0-android.10-dev` / `30005010`**，见[构建配置](</root/workspace/EdgeMusic-Android/app/build.gradle#L9-L20>)。双端视觉和动效仍未验收；[逐页审计](</root/workspace/EdgeMusic-Android/PARITY-AUDIT.md>)按版本保留历史，不把旧结论当成当前能力。
++当前源码为 **`3.5.0-android.11-dev` / `30005011`**，见[构建配置](</root/workspace/EdgeMusic-Android/app/build.gradle#L9-L20>)。双端视觉和动效仍未验收；[逐页审计](</root/workspace/EdgeMusic-Android/PARITY-AUDIT.md>)按版本保留历史，不把旧结论当成当前能力。
++
++## .11-dev：登录后播放一直显示解析中
++
++用户已确认 .10 能登录。覆盖安装，不卸载、不清数据。先从已连接服务的搜索或歌单重新选择有权播放的歌曲，确认实际出声、进度和暂停。旧队列中混入的其他服务条目不会自动改派到当前服务。
++
++此版按当前 OMSP 身份和所选音质获取地址，同时检查网易云直连的返回码。普通 HTTP 媒体地址只尝试同主机 HTTPS，不关闭明文限制；仅支持 HTTP 的服务可能无法播放。获取地址限时 30 秒，打开和准备播放器合计限时 20 秒，加载时按暂停可取消。失败时只需反馈播放器显示的完整阶段码，例如 `OMSP_URL_TIMEOUT` 或 `NCM_PREP_1/-1004`，不要提供链接、二维码或登录数据。
++
++测试：安装宿主包 `libandroid-json-java` 或设置 `ANDROID_JSON_JAR` 指向其 JAR 后执行 `sh tests/run-stream-tests.sh`。宿主库不进 APK。测试用虚构服务响应，禁止真实网络；无法证明在线服务及设备解码可用。见[回归日志](</root/workspace/EdgeMusic-Android/test-round12-final.log>)。
+--- previous/app/build.gradle
++++ current/app/build.gradle
+@@ -15,2 +15,2 @@
+-        versionCode 30005010
+-        versionName '3.5.0-android.10-dev'
++        versionCode 30005011
++        versionName '3.5.0-android.11-dev'
+--- previous/app/src/main/java/zone/yby/edgemusic/MainActivity.java
++++ current/app/src/main/java/zone/yby/edgemusic/MainActivity.java
+@@ -61,0 +62,5 @@
++    private final ExecutorService resolver = Executors.newFixedThreadPool(2);
++    private java.util.concurrent.Future<?> resolving;
++    private final PlaybackDeadline playbackDeadline = new PlaybackDeadline();
++    private String playbackHint = "";
++    private String directScope = "", serviceScope = "";
+@@ -198 +202,0 @@
+-    private String currentUrl = "";
+@@ -293,0 +298,3 @@
++        // .10 used the empty owner. Keep it for existing sessions only, until a new sign-in.
++        directScope = prefs.getString("directScope", "");
++        serviceScope = prefs.getString("serviceScope", "");
+@@ -641 +648 @@
+-        miniSub = Ui.text(this, track == null ? "" : track.subtitle, 13, colors.muted, false);
++        miniSub = Ui.text(this, track == null ? "" : playbackHint.isEmpty() ? track.subtitle : playbackHint, 13, colors.muted, false);
+@@ -646 +653,2 @@
+-        miniBar.addView(iconButton(playing ? "pause" : "play", getString(playing ?
++        boolean canPause = playing || "loading".equals(playbackPhase);
++        miniBar.addView(iconButton(canPause ? "pause" : "play", getString(canPause ?
+@@ -1263,0 +1272,2 @@
++        final NetEaseClient client = new NetEaseClient(cookie, directScope);
++        final String uid = neteaseUid;
+@@ -1266,2 +1276 @@
+-                NetEaseClient client = new NetEaseClient(cookie);
+-                List<Entry> ids = client.likedList(neteaseUid);
++                List<Entry> ids = client.likedList(uid);
+@@ -1698,0 +1708 @@
++        String scope = java.util.UUID.randomUUID().toString();
+@@ -1699,0 +1710 @@
++        edit.putString(direct ? "directScope" : "serviceScope", scope);
+@@ -1704,0 +1716 @@
++                .putString("directScope", directScope).putString("serviceScope", serviceScope)
+@@ -1708,2 +1720,5 @@
+-        if (direct) { cookie = credential; neteaseUid = id; }
+-        else { omspEndpoint = address; omspToken = credential; omspUid = credential.isEmpty() ? "" : id; }
++        if (currentTrack() != null && (direct ? "netease" : "omsp").equals(currentTrack().provider)) {
++            releasePlayer(); PlaybackService.stop(this);
++        }
++        if (direct) { cookie = credential; neteaseUid = id; directScope = scope; }
++        else { omspEndpoint = address; omspToken = credential; omspUid = credential.isEmpty() ? "" : id; serviceScope = scope; }
+@@ -1852 +1867 @@
+-        nowSub = Ui.muted(this, track == null ? "从发现、搜索或歌单选择歌曲" : track.subtitle, 14);
++        nowSub = Ui.muted(this, track == null ? "从发现、搜索或歌单选择歌曲" : playbackHint.isEmpty() ? track.subtitle : playbackHint, 14);
+@@ -1893 +1908,2 @@
+-        controls.addView(iconButton(playing ? "pause" : "play", getString(playing ? R.string.core_pause_music : R.string.core_play_music), false,
++        boolean canPause = playing || "loading".equals(playbackPhase);
++        controls.addView(iconButton(canPause ? "pause" : "play", getString(canPause ? R.string.core_pause_music : R.string.core_play_music), false,
+@@ -2076,0 +2093 @@
++        if (!availableSource(e)) { setStatus("来源已更换，请从当前服务重新选择"); return; }
+@@ -2083 +2100,2 @@
+-        final String credential = cookie, endpoint = omspEndpoint, token = omspToken;
++        final NetEaseClient direct = "netease".equals(e.provider) ? new NetEaseClient(cookie, directScope) : null;
++        final OmspClient service = "omsp".equals(e.provider) ? new OmspClient(omspEndpoint, omspToken, serviceScope) : null;
+@@ -2092,2 +2110 @@
+-                    rows = "netease".equals(e.provider) ? new NetEaseClient(credential).playlistTracks(e.id) :
+-                        new OmspClient(endpoint, token).playlistTracks(e.id);
++                    rows = direct != null ? direct.playlistTracks(e.id) : service.playlistTracks(e.id);
+@@ -2095,2 +2112 @@
+-                    rows = "netease".equals(e.provider) ? new NetEaseClient(credential).albumTracks(e.id) :
+-                        new OmspClient(endpoint, token).albumTracks(e.id);
++                    rows = direct != null ? direct.albumTracks(e.id) : service.albumTracks(e.id);
+@@ -2098,2 +2114 @@
+-                    rows = "netease".equals(e.provider) ? new NetEaseClient(credential).artistTracks(e.id) :
+-                        new OmspClient(endpoint, token).artistTracks(e.id);
++                    rows = direct != null ? direct.artistTracks(e.id) : service.artistTracks(e.id);
+@@ -2207,0 +2223,6 @@
++    private boolean availableSource(Entry entry) {
++        return "local".equals(entry.provider)
++            || ("netease".equals(entry.provider) && !cookie.isEmpty() && directScope.equals(entry.owner))
++            || ("omsp".equals(entry.provider) && StreamRequest.connected(omspEndpoint, omspToken) && serviceScope.equals(entry.owner));
++    }
++
+@@ -2211 +2232,2 @@
+-        final String credential = cookie, endpoint = omspEndpoint, token = omspToken;
++        final NetEaseClient client = cookie.isEmpty() ? null : new NetEaseClient(cookie, directScope);
++        final OmspClient omsp = StreamRequest.connected(omspEndpoint, omspToken) ? new OmspClient(omspEndpoint, omspToken, serviceScope) : null;
+@@ -2219,2 +2241 @@
+-            NetEaseClient client = new NetEaseClient(credential);
+-            if (!credential.isEmpty()) {
++            if (client != null) {
+@@ -2221,0 +2243,3 @@
++                try { extras.addAll(client.newSongs()); } catch (Exception e) { failed.add("网易云混合推荐"); }
++                try { picks.addAll(client.personalPicks()); } catch (Exception e) { failed.add("网易云推荐歌单"); }
++                try { charts.addAll(client.charts()); } catch (Exception e) { failed.add("网易云排行榜"); }
+@@ -2223,5 +2247 @@
+-            try { extras.addAll(client.newSongs()); } catch (Exception e) { failed.add("网易云混合推荐"); }
+-            try { picks.addAll(client.personalPicks()); } catch (Exception e) { failed.add("网易云推荐歌单"); }
+-            try { charts.addAll(client.charts()); } catch (Exception e) { failed.add("网易云排行榜"); }
+-            if (OmspClient.validEndpoint(endpoint)) {
+-                OmspClient omsp = new OmspClient(endpoint, token);
++            if (omsp != null) {
+@@ -2254,2 +2274,3 @@
+-            if (record != null) recent.add(new Recommendation.HistoryItem(song, (int) Math.min(Integer.MAX_VALUE, record.plays), record.last));
+-        }
++            if (record != null && availableSource(song)) recent.add(new Recommendation.HistoryItem(song, (int) Math.min(Integer.MAX_VALUE, record.plays), record.last));
++        }
++        for (int i = known.size() - 1; i >= 0; i--) if (!availableSource(known.get(i))) known.remove(i);
+@@ -2264,0 +2286 @@
++        final String ncmOwner = directScope, omspOwner = serviceScope;
+@@ -2267 +2289 @@
+-            if (!credential.isEmpty()) try { rows.addAll(new NetEaseClient(credential).playlists(Long.parseLong(uid))); }
++            if (!credential.isEmpty()) try { rows.addAll(new NetEaseClient(credential, ncmOwner).playlists(Long.parseLong(uid))); }
+@@ -2270 +2292 @@
+-                OmspClient service = new OmspClient(endpoint, token);
++                OmspClient service = new OmspClient(endpoint, token, omspOwner);
+@@ -2289 +2311,2 @@
+-        final String endpoint = omspEndpoint, token = omspToken;
++        final NetEaseClient direct = cookie.isEmpty() ? null : new NetEaseClient(cookie, directScope);
++        final OmspClient service = StreamRequest.connected(omspEndpoint, omspToken) ? new OmspClient(omspEndpoint, omspToken, serviceScope) : null;
+@@ -2292,7 +2315,2 @@
+-            try {
+-                if (!cookie.isEmpty()) rows.addAll(new NetEaseClient(cookie).search(keyword, kind, 0));
+-                else rows.addAll(new NetEaseClient("").search(keyword, kind, 0));
+-                if (!endpoint.isEmpty() && OmspClient.validEndpoint(endpoint)) {
+-                    rows.addAll(new OmspClient(endpoint, token).search(keyword, kind, 0));
+-                }
+-            } catch (Exception ignored) {}
++            if (service != null) try { rows.addAll(service.search(keyword, kind, 0)); } catch (Exception ignored) { }
++            if (direct != null) try { rows.addAll(direct.search(keyword, kind, 0)); } catch (Exception ignored) { }
+@@ -2332,0 +2351,26 @@
++    private StreamRequest streamRequest(Entry track) {
++        return new StreamRequest(track.provider, track.id, track.owner, level, cookie, directScope,
++            omspEndpoint, omspToken, omspUid, serviceScope);
++    }
++
++    private void clearDeadline() {
++        Runnable previous = playbackDeadline.clear();
++        if (previous != null) main.removeCallbacks(previous);
++    }
++
++    private void watchPlayback(int generation, String code, long delay) {
++        clearDeadline();
++        main.postDelayed(playbackDeadline.arm(() -> failPlayback(generation, code)), delay);
++    }
++
++    private void failPlayback(int generation, String code) {
++        if (generation != playbackGeneration) return;
++        releasePlayer(); PlaybackService.stop(this);
++        playbackPhase = "failed";
++        String reason = code.endsWith("_TRIAL") ? "仅提供试听" : code.endsWith("_NO_URL") ? "服务未返回地址"
++            : code.endsWith("_SOURCE") || code.endsWith("_MISSING_SESSION") ? "请从当前服务重新选歌"
++            : code.endsWith("_TIMEOUT") ? "超时，可重试" : "播放失败";
++        playbackHint = code + " · " + reason;
++        setStatus(playbackHint); render();
++    }
++
+@@ -2346 +2390,4 @@
+-        setStatus("正在解析播放地址");
++        final StreamRequest request = streamRequest(track);
++        if (!track.playable) { failPlayback(generation, request.label + "_UNAVAILABLE"); return; }
++        playbackHint = request.label + ("local".equals(track.provider) ? " · 打开本地文件" : " · 正在获取播放地址");
++        setStatus(playbackHint);
+@@ -2349,4 +2396,3 @@
+-        final String credential = cookie, endpoint = omspEndpoint, token = omspToken;
+-        pool.execute(() -> {
+-            String url = "";
+-            LyricParser.LyricText embedded = new LyricParser.LyricText();
++        if ("local".equals(track.provider)) { preparePlayer(track, track.localPath, request.label); return; }
++        watchPlayback(generation, request.label + "_URL_TIMEOUT", StreamRequest.RESOLVE_MS);
++        resolving = resolver.submit(() -> {
+@@ -2354,17 +2400,12 @@
+-                if ("local".equals(track.provider)) url = track.localPath;
+-                else if ("omsp".equals(track.provider) && OmspClient.validEndpoint(endpoint)) {
+-                    JSONObject d = new OmspClient(endpoint, token).detail(track.id, track.owner.isEmpty() ? "0" : track.owner, "320000");
+-                    JSONObject meta = d.optJSONObject("meta"); if (meta == null) meta = d;
+-                    url = meta.optString("url", "");
+-                    embedded = LyricSources.fields(lyricMap(meta.optJSONObject("lyric")));
+-                    if (meta.optJSONObject("freeTrialInfo") != null) url = "";
+-                } else url = new NetEaseClient(credential).playbackUrl(track.id, level);
+-            } catch (Exception ignored) {}
+-            final String result = url;
+-            final LyricParser.LyricText words = embedded;
+-            main.post(() -> {
+-                if (generation != playbackGeneration) return;
+-                if (result == null || result.isEmpty()) { playbackPhase = "failed"; setStatus("播放失败，请重试或选择其他歌曲。"); render(); return; }
+-                omspLyrics = words;
+-                preparePlayer(track, result);
+-            });
++                StreamResolver result = new StreamResolver(request);
++                LyricParser.LyricText words = LyricSources.fields(lyricMap(result.lyric));
++                main.post(() -> {
++                    if (generation != playbackGeneration) return;
++                    resolving = null;
++                    omspLyrics = words;
++                    preparePlayer(track, result.url, request.label);
++                });
++            } catch (Exception failure) {
++                String code = request.label + "_URL_" + StreamRequest.reason(failure);
++                main.post(() -> failPlayback(generation, code));
++            }
+@@ -2374 +2415,31 @@
+-    private void preparePlayer(final Entry track, String url) {
++    private void preparePlayer(final Entry track, String url, String label) {
++        final int generation = playbackGeneration;
++        watchPlayback(generation, label + "_PREP_TIMEOUT", StreamRequest.PREPARE_MS);
++        playbackHint = label + " · 正在准备播放";
++        if (miniSub != null) miniSub.setText(playbackHint);
++        if (nowSub != null) nowSub.setText(playbackHint);
++        setStatus(playbackHint);
++        // setDataSource can block in a provider or framework binder. No UI-thread I/O.
++        resolving = resolver.submit(() -> {
++            MediaPlayer candidate = null;
++            try {
++                candidate = new MediaPlayer();
++                candidate.setAudioAttributes(new AudioAttributes.Builder()
++                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).setUsage(AudioAttributes.USAGE_MEDIA).build());
++                if ("local".equals(track.provider)) candidate.setDataSource(this, Uri.parse(url));
++                else candidate.setDataSource(url);
++                final MediaPlayer ready = candidate;
++                // A queued handoff must release the candidate even after onDestroy clears main's callbacks.
++                new Handler(Looper.getMainLooper()).post(() -> {
++                    if (generation != playbackGeneration) { ready.release(); return; }
++                    resolving = null; media = ready; startPreparing(track, label, generation);
++                });
++            } catch (Exception failure) {
++                if (candidate != null) candidate.release();
++                String code = label + "_OPEN_" + StreamRequest.reason(failure);
++                main.post(() -> failPlayback(generation, code));
++            }
++        });
++    }
++
++    private void startPreparing(final Entry track, String label, int generation) {
+@@ -2376,3 +2446,0 @@
+-            final int generation = playbackGeneration;
+-            currentUrl = url;
+-            media = new MediaPlayer();
+@@ -2380,5 +2447,0 @@
+-            media.setAudioAttributes(new AudioAttributes.Builder()
+-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+-                .setUsage(AudioAttributes.USAGE_MEDIA).build());
+-            if ("local".equals(track.provider)) media.setDataSource(this, Uri.parse(url));
+-            else media.setDataSource(url);
+@@ -2386,0 +2450,3 @@
++                clearDeadline(); playbackHint = "";
++                try { p.start(); }
++                catch (IllegalStateException failure) { failPlayback(generation, label + "_START"); return; }
+@@ -2388 +2453,0 @@
+-                p.start();
+@@ -2435,3 +2500,2 @@
+-                releasePlayer(); PlaybackService.stop(MainActivity.this);
+-                playbackPhase = "failed";
+-                setStatus("播放器错误：" + what + "/" + extra); render(); return true;
++                failPlayback(generation, label + (playerReady ? "_PLAY_" : "_PREP_") + what + "/" + extra);
++                return true;
+@@ -2440 +2504 @@
+-        } catch (Exception e) { setStatus("播放器初始化失败：" + e.getMessage()); releasePlayer(); playbackPhase = "failed"; render(); }
++        } catch (Exception e) { failPlayback(generation, label + "_PREP_INIT"); }
+@@ -2647 +2711 @@
+-        currentUrl = ""; currentDuration = 0; queueOpen = false; queueFromLyrics = false; singleNext = false;
++        currentDuration = 0; queueOpen = false; queueFromLyrics = false; singleNext = false;
+@@ -2715 +2779 @@
+-            bars.addView(bar, Ui.lp(Ui.dp(this, 10), Ui.dp(this, media != null && media.isPlaying() ? h : Math.max(18, h / 4))));
++            bars.addView(bar, Ui.lp(Ui.dp(this, 10), Ui.dp(this, media != null && playerReady && media.isPlaying() ? h : Math.max(18, h / 4))));
+@@ -2720 +2784 @@
+-        content.addView(Ui.button(this, media != null && media.isPlaying() ? "暂停" : "播放", true, v -> togglePlayback()));
++        content.addView(Ui.button(this, media != null && playerReady && media.isPlaying() ? "暂停" : "播放", true, v -> togglePlayback()));
+@@ -2741 +2805 @@
+-        content.addView(Ui.button(this, media != null && media.isPlaying() ? "暂停" : "播放", true, v -> togglePlayback()));
++        content.addView(Ui.button(this, media != null && playerReady && media.isPlaying() ? "暂停" : "播放", true, v -> togglePlayback()));
+@@ -2763,0 +2828 @@
++        if (playbackDeadline.pending()) { pausePlayback(); return; }
+@@ -2768,0 +2834,4 @@
++        if (playbackDeadline.pending()) {
++            releasePlayer(); PlaybackService.stop(this);
++            setStatus("已暂停"); render(); return;
++        }
+@@ -2781,0 +2851 @@
++        if (playbackDeadline.pending()) return;
+@@ -2811,0 +2882,3 @@
++        String previousPhase = playbackPhase;
++        clearDeadline(); playbackHint = "";
++        if (resolving != null) { resolving.cancel(true); resolving = null; }
+@@ -2817 +2890,6 @@
+-        if (media != null) { try { media.stop(); } catch (Exception ignored) {} media.release(); media = null; }
++        if (media != null) {
++            MediaPlayer old = media; media = null;
++            old.setOnPreparedListener(null); old.setOnCompletionListener(null); old.setOnSeekCompleteListener(null);
++            old.setOnErrorListener(null);
++            if ("loading".equals(previousPhase)) resolver.execute(old::release); else old.release();
++        }
+@@ -2824 +2902 @@
+-        long pos = 0; try { if (media != null) pos = media.getCurrentPosition(); } catch (Exception ignored) {}
++        long pos = 0; try { if (media != null && playerReady) pos = media.getCurrentPosition(); } catch (Exception ignored) {}
+@@ -2831,0 +2910 @@
++        if (!availableSource(track)) { setStatus("来源已更换，请从当前服务重新选择"); return; }
+@@ -2839 +2918 @@
+-        final String endpoint = omspEndpoint, token = omspToken;
++        final String endpoint = omspEndpoint, token = omspToken, credential = cookie;
+@@ -2844 +2923 @@
+-                    JSONObject row = new NetEaseClient(cookie).like(target.id, wanted);
++                    JSONObject row = new NetEaseClient(credential).like(target.id, wanted);
+@@ -2850 +2929 @@
+-            } catch (Exception e) { error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(); }
++            } catch (Exception e) { error = NetEaseAuth.safeCode(e); }
+@@ -2852,0 +2932 @@
++                if (!availableSource(target)) return;
+@@ -2863,0 +2944 @@
++        if (!availableSource(track)) { setStatus("来源已更换，请从当前服务重新选择"); return; }
+@@ -2865 +2946 @@
+-        final String endpoint = omspEndpoint, token = omspToken;
++        final StreamRequest request = streamRequest(track);
+@@ -2868,7 +2949 @@
+-            try {
+-                if ("netease".equals(track.provider)) url = new NetEaseClient(cookie).playbackUrl(track.id, level);
+-                else if ("omsp".equals(track.provider)) {
+-                    JSONObject d = new OmspClient(endpoint, token).detail(track.id, track.owner, "320000");
+-                    JSONObject meta = d.optJSONObject("meta"); url = meta == null ? d.optString("url", "") : meta.optString("url", "");
+-                }
+-            } catch (Exception ignored) {}
++            try { url = new StreamResolver(request).url; } catch (Exception ignored) { }
+@@ -2876 +2951 @@
+-            main.post(() -> { if (result.isEmpty()) setStatus("该歌曲暂无可下载地址"); else downloadUrl(track, result); });
++            main.post(() -> { if (!availableSource(track) || result.isEmpty()) setStatus("该歌曲暂无可下载地址"); else downloadUrl(track, result); });
+@@ -2882,2 +2957 @@
+-        if (currentUrl != null && !currentUrl.isEmpty() && currentTrack() != null && currentTrack().identity().equals(track.identity())) downloadUrl(track, currentUrl);
+-        else resolveAndDownload(track);
++        resolveAndDownload(track);
+@@ -2912 +2986 @@
+-        PlaybackService.setCommands(null); PlaybackService.stop(this); pool.shutdownNow(); super.onDestroy();
++        PlaybackService.setCommands(null); PlaybackService.stop(this); pool.shutdownNow(); resolver.shutdown(); super.onDestroy();
+--- previous/app/src/main/java/zone/yby/edgemusic/NetEaseClient.java
++++ current/app/src/main/java/zone/yby/edgemusic/NetEaseClient.java
+@@ -21,0 +22 @@
++    private final String scope;
+@@ -23 +24,3 @@
+-    public NetEaseClient(String cookie) {
++    public NetEaseClient(String cookie) { this(cookie, ""); }
++    public NetEaseClient(String cookie, String scope) {
++        this.scope = scope;
+@@ -98 +101 @@
+-            Entry e = new Entry("netease", "", kind, raw.optString("id", ""), raw.optString("name", ""), "");
++            Entry e = new Entry("netease", scope, kind, raw.optString("id", ""), raw.optString("name", ""), "");
+@@ -203 +206,2 @@
+-        String body = request(BASE + "/api/song/enhance/player/url/v1?ids=[" + id + "]&level=" +
++        if (!id.matches("[1-9][0-9]{0,18}")) throw new NetEaseAuth.Failure("INVALID_ID");
++        String body = request(BASE + "/api/song/enhance/player/url/v1?ids=" + enc("[" + id + "]") + "&level=" +
+@@ -205,7 +209,7 @@
+-        JSONArray data = new JSONObject(body).optJSONArray("data");
+-        if (data == null || data.length() == 0) return "";
+-        JSONObject row = data.optJSONObject(0);
+-        if (row == null) return "";
+-        JSONObject privilege = row.optJSONObject("freeTrialInfo");
+-        if (privilege != null && privilege.length() > 0) return "";
+-        return row.optString("url", "");
++        JSONObject response = new JSONObject(body);
++        if (response.has("code") && response.optInt("code") != 200) throw apiFailure(response.optInt("code"));
++        JSONArray data = response.optJSONArray("data");
++        JSONObject row = data == null ? null : data.optJSONObject(0);
++        if (row == null) throw new NetEaseAuth.Failure("INVALID_NO_URL");
++        if (row.has("code") && row.optInt("code") != 200) throw apiFailure(row.optInt("code"));
++        return StreamRequest.mediaUrl(row.opt("url"), !row.isNull("freeTrialInfo") && !Boolean.FALSE.equals(row.opt("freeTrialInfo")));
+--- previous/app/src/main/java/zone/yby/edgemusic/OmspClient.java
++++ current/app/src/main/java/zone/yby/edgemusic/OmspClient.java
+@@ -20,0 +21 @@
++    private final String scope;
+@@ -22,0 +24,5 @@
++        this(endpoint, token, "");
++    }
++
++    public OmspClient(String endpoint, String token, String scope) {
++        this.scope = scope;
+@@ -178 +184 @@
+-            Entry e = new Entry("omsp", "", kind, id, title, "");
++            Entry e = new Entry("omsp", scope, kind, id, title, "");
+--- previous/app/src/main/java/zone/yby/edgemusic/PlaybackDeadline.java
++++ current/app/src/main/java/zone/yby/edgemusic/PlaybackDeadline.java
+@@ -0,0 +1,22 @@
++package zone.yby.edgemusic;
++
++/** Main-thread guard. A removed timer must stay harmless even if already dequeued. */
++final class PlaybackDeadline {
++    private Runnable active;
++    boolean pending() { return active != null; }
++    Runnable clear() {
++        Runnable previous = active;
++        active = null;
++        return previous;
++    }
++    Runnable arm(Runnable onTimeout) {
++        active = new Runnable() {
++            @Override public void run() {
++                if (active != this) return;
++                active = null;
++                onTimeout.run();
++            }
++        };
++        return active;
++    }
++}
+--- previous/app/src/main/java/zone/yby/edgemusic/StreamRequest.java
++++ current/app/src/main/java/zone/yby/edgemusic/StreamRequest.java
+@@ -0,0 +1,71 @@
++package zone.yby.edgemusic;
++
++import java.net.URI;
++
++/** Immutable routing snapshot for one selection. The library scope is never a wire UID. */
++final class StreamRequest {
++    static final long RESOLVE_MS = 30000, PREPARE_MS = 20000;
++    final String provider, id, level, uid, endpoint, credential, label;
++    private final boolean currentOwner;
++
++    StreamRequest(String provider, String id, String owner, String level, String directCookie, String directScope,
++                  String endpoint, String token, String uid, String serviceScope) {
++        this.provider = provider; this.id = id; this.level = level;
++        boolean service = "omsp".equals(provider), direct = "netease".equals(provider);
++        this.label = service ? "OMSP" : direct ? "NCM" : "LOCAL";
++        this.endpoint = service ? endpoint : "";
++        this.credential = service ? token : direct ? directCookie : "";
++        this.uid = service ? uid : "";
++        currentOwner = "local".equals(provider) || (service && serviceScope.equals(owner)) || (direct && directScope.equals(owner));
++    }
++
++    static boolean connected(String endpoint, String token) {
++        return !token.isEmpty() && QrAttempt.validEndpoint(endpoint);
++    }
++
++    void validate() throws NetEaseAuth.Failure {
++        if ("local".equals(provider)) return;
++        if (!currentOwner) throw new NetEaseAuth.Failure("INVALID_SOURCE");
++        if (credential.isEmpty()) throw new NetEaseAuth.Failure("MISSING_SESSION");
++        if ("omsp".equals(provider) && !connected(endpoint, credential)) throw new NetEaseAuth.Failure("INVALID_ENDPOINT");
++        if ("netease".equals(provider) && !id.matches("[1-9][0-9]{0,18}")) throw new NetEaseAuth.Failure("INVALID_ID");
++        QrAttempt.text(id, 512, "INVALID_ID");
++    }
++
++    interface Identity { Object read() throws Exception; }
++    String serviceUid(Identity lookup) throws Exception {
++        validate();
++        if (!"omsp".equals(provider)) throw new NetEaseAuth.Failure("INVALID_SOURCE");
++        String value = QrAttempt.userId(uid.trim().isEmpty() || "0".equals(uid.trim()) ? lookup.read() : uid);
++        if ("0".equals(value.trim()) || "null".equalsIgnoreCase(value.trim())) throw new NetEaseAuth.Failure("INVALID_ACCOUNT");
++        return value;
++    }
++
++    String bitrate() {
++        return "standard".equals(level) ? "128000" : "higher".equals(level) ? "192000" : "exhigh".equals(level) ? "320000" : "999000";
++    }
++
++    static String mediaUrl(Object raw, boolean trial) throws NetEaseAuth.Failure {
++        if (trial) throw new NetEaseAuth.Failure("INVALID_TRIAL");
++        if (!(raw instanceof String) || ((String)raw).trim().isEmpty() || "null".equals(raw))
++            throw new NetEaseAuth.Failure("INVALID_NO_URL");
++        String value = (String)raw;
++        try {
++            URI parsed = URI.create(value);
++            if (parsed.getHost() != null && parsed.getRawUserInfo() == null && parsed.getRawFragment() == null
++                    && parsed.getPort() != 0 && parsed.getPort() <= 65535 && value.indexOf('\\') < 0) {
++                if ("https".equalsIgnoreCase(parsed.getScheme())) return value;
++                // Android rejects cleartext. Keep signed paths/queries byte-for-byte, never downgrade TLS.
++                if ("http".equalsIgnoreCase(parsed.getScheme()) && parsed.getPort() == -1) return "https" + value.substring(4);
++            }
++        } catch (IllegalArgumentException ignored) { }
++        throw new NetEaseAuth.Failure("INVALID_URL");
++    }
++
++    static String reason(Exception e) {
++        if (e instanceof javax.net.ssl.SSLException) return "TLS";
++        if (e instanceof java.net.UnknownHostException) return "DNS";
++        String code = NetEaseAuth.safeCode(e);
++        return code.startsWith("INVALID_") ? code.substring(8) : code;
++    }
++}
+--- previous/app/src/main/java/zone/yby/edgemusic/StreamResolver.java
++++ current/app/src/main/java/zone/yby/edgemusic/StreamResolver.java
+@@ -0,0 +1,23 @@
++package zone.yby.edgemusic;
++
++import org.json.JSONObject;
++
++/** Resolve a single remote selection. No guessing a provider, falling back to a guest or following API redirects. */
++final class StreamResolver {
++    final String url;
++    final JSONObject lyric;
++    StreamResolver(StreamRequest request) throws Exception {
++        request.validate();
++        if ("omsp".equals(request.provider)) {
++            OmspClient client = new OmspClient(request.endpoint, request.credential);
++            String uid = request.serviceUid(() -> client.status(request.credential).opt("id"));
++            if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
++            JSONObject meta = client.detail(request.id, uid, request.bitrate());
++            url = StreamRequest.mediaUrl(meta.opt("url"), !meta.isNull("freeTrialInfo") && !Boolean.FALSE.equals(meta.opt("freeTrialInfo")));
++            lyric = meta.optJSONObject("lyric");
++        } else if ("netease".equals(request.provider)) {
++            url = new NetEaseClient(request.credential).playbackUrl(request.id, request.level);
++            lyric = null;
++        } else throw new NetEaseAuth.Failure("INVALID_SOURCE");
++    }
++}
+--- previous/tests/StreamRequestTest.java
++++ current/tests/StreamRequestTest.java
+@@ -0,0 +1,67 @@
++package zone.yby.edgemusic;
++
++import java.io.IOException;
++import java.net.SocketTimeoutException;
++import java.net.UnknownHostException;
++
++public final class StreamRequestTest {
++    static int checks;
++    static void check(boolean value) { if (!value) throw new AssertionError("stream check " + (checks + 1)); checks++; }
++    interface Call { void run() throws Exception; }
++    static void rejects(String code, Call action) throws Exception {
++        try { action.run(); throw new AssertionError("expected " + code); }
++        catch (NetEaseAuth.Failure e) { check(code.equals(StreamRequest.reason(e))); }
++    }
++    static StreamRequest omsp(String owner, String level, String endpoint, String uid) {
++        return new StreamRequest("omsp", "item&1", owner, level, "direct", "scope1", endpoint, "mock", uid, "scope2");
++    }
++    public static void main(String[] args) throws Exception {
++        check(StreamRequest.RESOLVE_MS == 30000 && StreamRequest.PREPARE_MS == 20000);
++        PlaybackDeadline timer = new PlaybackDeadline();
++        int[] expired = {0};
++        Runnable url = timer.arm(() -> expired[0]++);
++        check(timer.pending() && timer.clear() == url);
++        Runnable prepare = timer.arm(() -> expired[0]++);
++        url.run(); check(timer.pending() && expired[0] == 0);
++        check(timer.clear() == prepare && !timer.pending());
++        prepare.run(); check(expired[0] == 0);
++        Runnable old = timer.arm(() -> expired[0]++);
++        Runnable latest = timer.arm(() -> expired[0]++);
++        old.run(); check(timer.pending() && expired[0] == 0);
++        latest.run(); latest.run(); check(!timer.pending() && expired[0] == 1);
++        for (String route : new String[]{QrAttempt.BALANCED, QrAttempt.RAIN, QrAttempt.QQ, QrAttempt.WECHAT, "https://example.invalid/path?x=1"}) {
++            for (String[] pair : new String[][]{{"standard","128000"},{"higher","192000"},{"exhigh","320000"},{"lossless","999000"},{"hires","999000"}}) {
++                StreamRequest s = omsp("scope2", pair[0], route, "user+a");
++                check(s.bitrate().equals(pair[1])); check(s.endpoint.equals(route) && s.credential.equals("mock"));
++                check(s.serviceUid(() -> { throw new AssertionError(); }).equals("user+a"));
++            }
++            for (String uid : new String[]{"", "0", "  "}) {
++                StreamRequest legacy = new StreamRequest("omsp", "id", "", "standard", "", "", route, "test", uid, "");
++                check(legacy.serviceUid(() -> 234L).equals("234"));
++                rejects("ACCOUNT", () -> legacy.serviceUid(() -> "0"));
++                rejects("ACCOUNT", () -> legacy.serviceUid(() -> null));
++            }
++            check(!StreamRequest.connected(route, ""));
++            rejects("SOURCE", () -> omsp("old", "exhigh", route, "user").validate());
++            rejects("SOURCE", () -> omsp("", "exhigh", route, "user").validate());
++        }
++        rejects("ENDPOINT", () -> omsp("scope2", "exhigh", "", "u").validate());
++        rejects("SOURCE", () -> new StreamRequest("other", "1", "", "", "", "", "", "", "", "").validate());
++        rejects("MISSING_SESSION", () -> new StreamRequest("netease", "1", "", "", "", "", "", "t", "u", "").validate());
++        rejects("ID", () -> new StreamRequest("netease", "2&x=1", "", "", "cookie", "", "", "t", "u", "").validate());
++        StreamRequest direct = new StreamRequest("netease", "123", "scope", "higher", "direct", "scope", "https://example.invalid", "mock", "u", "");
++        direct.validate(); check(direct.endpoint.isEmpty() && direct.uid.isEmpty() && direct.credential.equals("direct"));
++        String safe = "https://cdn.example.invalid/file?sig=%2Fa%2BB&other=+&dup=1&dup=2";
++        check(StreamRequest.mediaUrl(safe,false).equals(safe));
++        check(StreamRequest.mediaUrl(safe.replace("https:","http:"),false).equals(safe));
++        rejects("TRIAL", () -> StreamRequest.mediaUrl(safe,true));
++        for (Object raw : new Object[]{null,"null", "", "   ",false, 123}) rejects("NO_URL", () -> StreamRequest.mediaUrl(raw,false));
++        for (String raw : new String[]{"content://abc/1","file:///x", "https://", "http://test.invalid:81/x", "https://acct@test.invalid/a", "https://host.invalid/a b", "https://test.invalid/a\nb", "//example.invalid", "https://host.invalid:65536/x"})
++            rejects("URL", () -> StreamRequest.mediaUrl(raw,false));
++        check(StreamRequest.reason(new IOException("sensitive")).equals("NETWORK"));
++        check(StreamRequest.reason(new SocketTimeoutException("sensitive")).equals("TIMEOUT"));
++        check(StreamRequest.reason(new UnknownHostException("sensitive")).equals("DNS"));
++        check(StreamRequest.reason(new Exception("sensitive")).equals("RESPONSE"));
++        System.out.println("StreamRequestTest: " + checks + " checks passed");
++    }
++}
+--- previous/tests/StreamTransportTest.java
++++ current/tests/StreamTransportTest.java
+@@ -0,0 +1,77 @@
++package zone.yby.edgemusic;
++
++import java.io.ByteArrayInputStream;
++import java.io.InputStream;
++import java.net.HttpURLConnection;
++import java.net.URL;
++import java.net.URLStreamHandler;
++import java.nio.charset.StandardCharsets;
++import java.util.ArrayDeque;
++import java.util.Collections;
++import java.util.List;
++import java.util.Map;
++import static zone.yby.edgemusic.StreamRequestTest.*;
++
++/** In-process fake transport only. No real sockets, user data, media requests or Android player. */
++public final class StreamTransportTest {
++    private static final ArrayDeque<String> replies = new ArrayDeque<>();
++    private static final String ENDPOINT = "https://unit.invalid/qq/?x=1";
++    private static final String GOOD = "{\"code\":0,\"data\":{\"meta\":{\"url\":\"http://cdn.invalid/mock?a=%2B\",\"freeTrialInfo\":null}}}";
++    private static int count;
++    private static final class Mock extends HttpURLConnection {
++        String reply;
++        Mock(URL url) { super(url); }
++        public void connect() { throw new AssertionError("network disabled"); }
++        public void disconnect() { }
++        public boolean usingProxy() { return false; }
++        public int getResponseCode() {
++            check(!getInstanceFollowRedirects() && !getUseCaches());
++            check(getConnectTimeout() > 0 && getReadTimeout() > 0);
++            check("GET".equals(getRequestMethod()));
++            if (url.getHost().equals("unit.invalid")) {
++                check(getRequestProperty("Cookie") == null && "mock".equals(getRequestProperty("Token")));
++                check("EdgeMusic-30005000".equals(getRequestProperty("Client")));
++                check(url.getQuery().startsWith("x=1&") || url.getQuery().equals("x=1"));
++                if (url.getPath().equals("/qq/song/detail")) {
++                    String q = "&" + url.getQuery() + "&";
++                    check(q.contains("&id=item%261&") && q.contains("&br=192000&") && q.contains("&uid=user%2Ba&"));
++                    check(!q.contains("scope2") && !q.contains("mock"));
++                } else check(url.getPath().equals("/qq/connect/status") || url.getPath().equals("/qq/search"));
++            } else {
++                check(url.getHost().equals("music.163.com"));
++                check(getRequestProperty("Token") == null && getRequestProperty("Cookie").contains("stub=value"));
++                check(url.getQuery().equals("ids=%5B123%5D&level=higher&encodeType=mp3"));
++            }
++            count++; reply = replies.removeFirst(); return reply.equals("denied") ? 403 : 200;
++        }
++        public Map<String,List<String>> getHeaderFields() { return Collections.emptyMap(); }
++        public InputStream getInputStream() { return new ByteArrayInputStream(reply.getBytes(StandardCharsets.UTF_8)); }
++    }
++    public static void main(String[] args) throws Exception {
++        URL.setURLStreamHandlerFactory(protocol -> new URLStreamHandler() {
++            protected HttpURLConnection openConnection(URL url) {
++                if (!"https".equals(protocol)) throw new AssertionError("unexpected protocol");
++                return new Mock(url);
++            }
++        });
++        replies.add("{\"code\":0,\"data\":{\"songs\":[{\"id\":\"item&1\",\"name\":\"synthetic\"}]}}");
++        Entry row = new OmspClient(ENDPOINT,"mock","scope2").search("synthetic", "songs",0).get(0);
++        check(row.owner.equals("scope2") && row.id.equals("item&1") && row.provider.equals("omsp"));
++        StreamRequest request = omsp(row.owner,"higher",ENDPOINT,"user+a");
++        replies.add(GOOD); check(new StreamResolver(request).url.equals("https://cdn.invalid/mock?a=%2B"));
++        replies.add("{\"code\":0,\"data\":{\"id\":\"user+a\"}}"); replies.add(GOOD.replace(":null",":false"));
++        check(new StreamResolver(omsp(row.owner,"higher",ENDPOINT,"0")).url.startsWith("https://"));
++        check(count == 4);
++        replies.add("denied"); rejects("HTTP_403", () -> new StreamResolver(request));
++        replies.add("{\"code\":401}"); rejects("API_401", () -> new StreamResolver(request));
++        replies.add(GOOD.replace(":null",":{}")); rejects("TRIAL", () -> new StreamResolver(request));
++        replies.add("{\"code\":0,\"data\":{\"meta\":{\"url\":null}}}"); rejects("NO_URL", () -> new StreamResolver(request));
++        StreamRequest direct = new StreamRequest("netease","123","scope1","higher","stub=value","scope1",ENDPOINT,"mock","u","scope2");
++        replies.add("{\"code\":200,\"data\":[{\"code\":200,\"url\":\"https://cdn.invalid/mock\"}]}");
++        check(new StreamResolver(direct).url.equals("https://cdn.invalid/mock"));
++        replies.add("{\"code\":200,\"data\":[{\"code\":403,\"url\":null}]}"); rejects("API_403", () -> new StreamResolver(direct));
++        rejects("SOURCE", () -> new StreamResolver(omsp("old", "higher", ENDPOINT, "user+a")));
++        check(count == 10 && replies.isEmpty());
++        System.out.println("StreamTransportTest: " + checks + " checks passed; 10 synthetic responses, no sockets");
++    }
++}
+--- previous/tests/run-stream-tests.sh
++++ current/tests/run-stream-tests.sh
+@@ -0,0 +1,18 @@
++#!/bin/sh
++set -eu
++ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
++SRC="$ROOT/app/src/main/java/zone/yby/edgemusic"
++OUT=$(mktemp -d /tmp/edge-stream-test.XXXXXXXX)
++cleanup() {
++  case "$OUT" in
++    /tmp/edge-stream-test.????????) if [ "$(realpath "$OUT")" = "$OUT" ] && [ ! -L "$OUT" ]; then rm -rf -- "${OUT:?}"; fi ;;
++  esac
++}
++trap cleanup EXIT
++javac --release 8 -encoding UTF-8 -Xlint:all,-options -Werror -d "$OUT" "$SRC/NetEaseAuth.java" "$SRC/QrAttempt.java" "$SRC/StreamRequest.java" "$SRC/PlaybackDeadline.java" "$ROOT/tests/StreamRequestTest.java"
++java -cp "$OUT" zone.yby.edgemusic.StreamRequestTest
++JSON=${ANDROID_JSON_JAR:-/usr/share/java/com.android.json.jar}
++if [ ! -r "$JSON" ]; then JSON="$ROOT/../.tools/android-json-test/extracted/usr/share/java/com.android.json.jar"; fi
++if [ ! -r "$JSON" ]; then echo 'StreamTransportTest needs libandroid-json-java (set ANDROID_JSON_JAR)' >&2; exit 1; fi
++javac --release 8 -encoding UTF-8 -cp "$OUT:$JSON" -d "$OUT" "$SRC/Entry.java" "$SRC/OmspClient.java" "$SRC/NetEaseClient.java" "$SRC/StreamResolver.java" "$ROOT/tests/StreamTransportTest.java"
++java -cp "$OUT:$JSON" zone.yby.edgemusic.StreamTransportTest

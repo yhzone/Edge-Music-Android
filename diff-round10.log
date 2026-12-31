@@ -1,0 +1,583 @@
+--- previous/app/build.gradle
++++ current/app/build.gradle
+@@ -14,5 +14,8 @@
+         targetSdk 33
+-        versionCode 30005008
+-        versionName '3.5.0-android.8-dev'
++        versionCode 30005009
++        versionName '3.5.0-android.9-dev'
+     }
++
++    // Retain historical sources for regression tests, but ship no web login Activity.
++    sourceSets.main.java.exclude '**/OfficialLoginActivity.java'
+ 
+--- previous/app/src/main/AndroidManifest.xml
++++ current/app/src/main/AndroidManifest.xml
+@@ -15,3 +15,2 @@
+         <service android:name=".PlaybackService" android:foregroundServiceType="mediaPlayback" android:exported="false" />
+-        <activity android:name=".OfficialLoginActivity" android:exported="false" />
+         <activity android:name=".MainActivity" android:screenOrientation="unspecified" android:exported="true"
+--- previous/app/src/main/java/zone/yby/edgemusic/MainActivity.java
++++ current/app/src/main/java/zone/yby/edgemusic/MainActivity.java
+@@ -13,3 +13,2 @@
+ import android.graphics.Typeface;
+-import android.graphics.Bitmap;
+ import android.media.AudioAttributes;
+@@ -39,3 +38,2 @@
+ import android.widget.LinearLayout;
+-import android.widget.ImageView;
+ import android.widget.HorizontalScrollView;
+@@ -104,2 +102,3 @@
+     private String omspToken = "";
++    private String omspUid = "";
+     private String neteaseUid = "0";
+@@ -150,3 +149,3 @@
+     private boolean autoFill = true;
+-    private int loginAttempt = 0;
++    private QrLoginSheet loginSheet;
+     private boolean matchCover = false;
+@@ -289,2 +288,4 @@
+         omspToken = prefs.getString("omspToken", "");
++        omspUid = prefs.getString("omspUid", "");
++        if (!OmspClient.validEndpoint(omspEndpoint)) { omspEndpoint = ""; omspToken = ""; omspUid = ""; }
+         neteaseUid = prefs.getString("neteaseUid", "0");
+@@ -353,4 +354,2 @@
+             prefs.edit()
+-                .putString("cookie", cookie).putString("omspEndpoint", omspEndpoint)
+-                .putString("omspToken", omspToken).putString("neteaseUid", neteaseUid)
+                 .putString("mode", mode).putString("accent", accent).putString("level", level)
+@@ -1283,5 +1282,7 @@
+     private void renderLibrary() {
+-        content.addView(Ui.label(this, "网易云" + (cookie.isEmpty() ? "（未登录）" : "已连接")));
++        boolean signedOut = cookie.isEmpty() && omspToken.isEmpty();
++        if (!cookie.isEmpty()) content.addView(Ui.label(this, "网易云音乐 · 直连"));
++        if (!omspToken.isEmpty()) content.addView(Ui.label(this, sourceName(omspEndpoint)));
+         if (loading) content.addView(Ui.muted(this, "正在加载…", 14));
+-        if (currentList.isEmpty() && !loading) content.addView(Ui.muted(this, cookie.isEmpty() ? "登录网易云音乐后查看歌单。" : "此来源暂无歌单", 14));
++        if (currentList.isEmpty() && !loading) content.addView(Ui.muted(this, signedOut ? "连接音乐服务后查看歌单。" : "暂未加载到歌单", 14));
+         for (Entry e : currentList) content.addView(playlistRow(e));
+@@ -1363,13 +1364,2 @@
+         super.onActivityResult(requestCode, resultCode, data);
+-        if (requestCode == OfficialLoginActivity.REQUEST_CODE) {
+-            int attempt = officialLoginAttempt; officialLoginAttempt = -1;
+-            if (attempt != loginAttempt || isFinishing() || isDestroyed()) return;
+-            if (resultCode == RESULT_OK && data != null) {
+-                authProvider = "netease";
+-                loginWithCredential("netease", data.getStringExtra(OfficialLoginActivity.EXTRA_CREDENTIAL));
+-            } else {
+-                authPhase = "已取消官方网页登录，原有连接未更改。"; render();
+-            }
+-            return;
+-        }
+         if (requestCode == 1002) {
+@@ -1637,42 +1627,88 @@
+         content.addView(Ui.spacer(this, 10));
++        LinearLayout omsp = Ui.card(this, 20);
++        omsp.addView(Ui.title(this, "扫码登录 · OMSP", 18));
++        omsp.addView(Ui.muted(this, "以下为第三方服务，会处理本次扫码授权。仅选择你信任的服务。", 13));
++        if (!omspToken.isEmpty()) {
++            omsp.addView(Ui.label(this, "当前连接 · " + sourceName(omspEndpoint)));
++            omsp.addView(Ui.muted(this, getString(R.string.core_source_replace_note), 13));
++        }
++        for (String url : new String[]{QrAttempt.BALANCED, QrAttempt.RAIN, QrAttempt.QQ, QrAttempt.WECHAT}) {
++            omsp.addView(Ui.spacer(this, 10));
++            omsp.addView(Ui.button(this, sourceName(url), QrAttempt.BALANCED.equals(url), v ->
++                beginLogin(url, null)), Ui.lp(-1, -2));
++            TextView host = Ui.muted(this, url.substring(8), 12); host.setGravity(Gravity.CENTER); omsp.addView(host);
++        }
++        if (!omspToken.isEmpty()) omsp.addView(Ui.button(this, "退出当前 OMSP 账号", false, v -> forgetService(false)));
++        content.addView(omsp);
++        content.addView(Ui.spacer(this, 12));
+         LinearLayout net = Ui.card(this, 20);
+-        net.addView(Ui.title(this, "网易云音乐", 18));
+-        net.addView(Ui.muted(this, "在本机直接登录，无需配置服务器。", 13));
+-        net.addView(Ui.muted(this, cookie.isEmpty() ? "未连接" : ("已连接 · UID " + neteaseUid), 13));
+-        net.addView(Ui.spacer(this, 8));
+-        EditText cookieEdit = new EditText(this); cookieEdit.setHint("粘贴 Cookie"); cookieEdit.setText(cookie);
+-        cookieEdit.setTextColor(colors.ink); cookieEdit.setHintTextColor(colors.muted); cookieEdit.setSingleLine(false);
+-        net.addView(cookieEdit);
+-        net.addView(Ui.button(this, "验证并保存连接", true, v -> {
+-            String candidate = cookieEdit.getText().toString().trim();
+-            if (candidate.isEmpty()) {
+-                loginAttempt++; cookie = ""; neteaseUid = "0"; saveState(); setStatus("已清除网易云连接"); render();
+-            } else verifyToken("netease", candidate);
+-        }));
+-        net.addView(Ui.button(this, "扫码登录网易云", false, v -> {
+-            authProvider = "netease"; authPhase = ""; authImage = null; startQrLogin("netease");
+-        }));
+-        net.addView(Ui.button(this, "官方网页登录 / 安全验证", false, v -> openOfficialLogin()));
++        net.addView(Ui.title(this, "网易云音乐 · 直连", 18));
++        net.addView(Ui.muted(this, cookie.isEmpty() ? "直连与上方第三方服务的账号独立。" : "已保存直连账号 · UID " + neteaseUid, 13));
++        net.addView(Ui.button(this, "直连扫码登录", false, v -> beginLogin("", null)));
++        if (!cookie.isEmpty()) net.addView(Ui.button(this, "退出直连账号", false, v -> forgetService(true)));
+         content.addView(net);
+         content.addView(Ui.spacer(this, 12));
+-        LinearLayout omsp = Ui.card(this, 20);
+-        omsp.addView(Ui.title(this, "OMSP 音乐服务", 18));
+-        omsp.addView(Ui.muted(this, "连接你信任的服务，支持使用 Token。", 13));
+-        EditText endpointEdit = new EditText(this); endpointEdit.setHint("HTTPS 服务地址"); endpointEdit.setText(omspEndpoint); endpointEdit.setTextColor(colors.ink); endpointEdit.setHintTextColor(colors.muted);
+-        EditText tokenEdit = new EditText(this); tokenEdit.setHint("Token（留空则仅保存地址）"); tokenEdit.setText(omspToken); tokenEdit.setTextColor(colors.ink); tokenEdit.setHintTextColor(colors.muted);
+-        omsp.addView(endpointEdit); omsp.addView(tokenEdit);
+-        omsp.addView(Ui.button(this, "保存 OMSP 连接", true, v -> {
+-            omspEndpoint = endpointEdit.getText().toString().trim(); omspToken = tokenEdit.getText().toString().trim();
+-            if (!omspEndpoint.isEmpty() && !OmspClient.validEndpoint(omspEndpoint)) { setStatus("请输入有效的 HTTPS 服务地址。"); return; }
+-            saveState(); setStatus(omspEndpoint.isEmpty() ? "已移除 OMSP 来源" : "OMSP 连接已保存"); render();
++        LinearLayout custom = Ui.card(this, 20);
++        custom.addView(Ui.title(this, "自定义 OMSP 服务", 18));
++        custom.addView(Ui.muted(this, getString(R.string.core_omsp_note), 13));
++        EditText address = new EditText(this); address.setHint(R.string.core_omsp_address);
++        address.setTextColor(colors.ink); address.setHintTextColor(colors.muted); address.setSingleLine(true);
++        custom.addView(address);
++        EditText token = new EditText(this); token.setHint(R.string.core_omsp_token);
++        token.setTextColor(colors.ink); token.setHintTextColor(colors.muted);
++        token.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
++        token.setSaveEnabled(false); custom.addView(token);
++        custom.addView(Ui.button(this, "扫码或验证新 Token", false, v -> {
++            String endpoint = address.getText().toString().trim();
++            if (!OmspClient.validEndpoint(endpoint)) { setStatus(getString(R.string.core_omsp_address_error)); return; }
++            String value = token.getText().toString().trim(); token.setText("");
++            beginLogin(endpoint, value.isEmpty() ? null : value);
+         }));
+-        content.addView(omsp);
+-        content.addView(Ui.spacer(this, 12));
+-        content.addView(Ui.button(this, "添加 OMSP 来源", false, v -> showInfo("添加 OMSP 来源", "当前版本支持配置一个独立 OMSP HTTPS 服务地址和 Token。")));
+-        content.addView(Ui.spacer(this, 12));
+-        LinearLayout auth = Ui.card(this, 20);
+-        auth.addView(Ui.title(this, "扫码登录", 18));
+-        auth.addView(Ui.muted(this, "网易云音乐扫码登录；OMSP 填写 HTTPS 服务地址后扫码或使用 Token。", 13));
+-        content.addView(auth);
+-        renderAuth();
++        content.addView(custom);
++    }
++
++    private String sourceName(String endpoint) {
++        if (endpoint.isEmpty()) return "网易云音乐 · 直连";
++        if (QrAttempt.BALANCED.equals(endpoint)) return "网易云音乐 · 负载均衡";
++        if (QrAttempt.RAIN.equals(endpoint)) return "网易云音乐 · 雨云";
++        if (QrAttempt.QQ.equals(endpoint)) return "QQ 音乐 · QQ 登录";
++        if (QrAttempt.WECHAT.equals(endpoint)) return "QQ 音乐 · 微信登录";
++        return "自定义 OMSP";
++    }
++
++    private void beginLogin(String endpoint, String manual) {
++        if (loginSheet != null) loginSheet.dismiss();
++        loginSheet = new QrLoginSheet(this, pool, endpoint, sourceName(endpoint), this::saveConnection);
++        loginSheet.show(manual);
++    }
++
++    private void forgetService(boolean direct) {
++        new AlertDialog.Builder(this).setMessage(R.string.core_account_forget)
++            .setNegativeButton(R.string.core_account_cancel, null)
++            .setPositiveButton(R.string.core_account_signout, (d, w) -> {
++                if (!saveConnection(direct ? "" : omspEndpoint, "", "0")) setStatus("未能移除连接");
++            }).show();
++    }
++
++    // Only the verified endpoint/credential pair is published. Draft endpoints never mutate a live session.
++    private boolean saveConnection(String endpoint, String credential, String id) {
++        boolean direct = endpoint.isEmpty();
++        String address = credential.isEmpty() ? "" : endpoint;
++        SharedPreferences.Editor edit = prefs.edit();
++        if (direct) edit.putString("cookie", credential).putString("neteaseUid", id);
++        else edit.putString("omspEndpoint", address).putString("omspToken", credential).putString("omspUid", credential.isEmpty() ? "" : id);
++        if (!edit.commit()) {
++            // Android may already have changed the in-memory preference map on failed disk writes.
++            prefs.edit().putString("cookie", cookie).putString("neteaseUid", neteaseUid)
++                .putString("omspEndpoint", omspEndpoint).putString("omspToken", omspToken).putString("omspUid", omspUid).apply();
++            return false;
++        }
++        if (direct) { cookie = credential; neteaseUid = id; }
++        else { omspEndpoint = address; omspToken = credential; omspUid = credential.isEmpty() ? "" : id; }
++        feedGeneration++; searchGeneration++; detailGeneration++;
++        discoveryRequested = false; discoveryLoading = false; searching = false; loading = false;
++        discoveryDaily.clear(); discoveryMix.clear(); discoverySongs.clear(); discoveryPicks.clear(); discoveryCharts.clear();
++        currentList.clear(); detailFrames.clear();
++        setStatus(credential.isEmpty() ? "已移除本机登录凭证" : getString(R.string.core_account_connected));
++        render(); return true;
+     }
+@@ -1681,233 +1717,2 @@
+         getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+-    }
+-
+-    private void renderAuth() {
+-        content.addView(Ui.muted(this, "移除本机凭证后，账号的歌单、历史与队列仍保留在本机；重新登录同一账号后可继续使用。", 13));
+-        final String provider = authProvider;
+-        final String statusText = authPhase.isEmpty() ? "未登录" : "waiting".equals(authPhase) ? "等待扫码…" :
+-            "confirm".equals(authPhase) ? "已扫码，请确认登录" : "connected".equals(authPhase) ? "已连接" : authPhase;
+-        content.addView(Ui.label(this, "登录状态"));
+-        content.addView(Ui.text(this, statusText, 15, colors.ink, false));
+-        if ("waiting".equals(authPhase) || "confirm".equals(authPhase)) {
+-            content.addView(Ui.muted(this, provider.equals("netease") ? "请用另一台设备上的网易云音乐扫码。" :
+-                "请使用服务对应的应用扫码。", 13));
+-        }
+-        if (authImage != null) {
+-            content.addView(Ui.spacer(this, 10));
+-            ImageView qr = new ImageView(this);
+-            qr.setImageBitmap(authImage);
+-            qr.setScaleType(ImageView.ScaleType.FIT_CENTER);
+-            qr.setBackground(Ui.round(Color.WHITE, 14, this));
+-            qr.setPadding(Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12));
+-            FrameLayout wrap = new FrameLayout(this);
+-            wrap.addView(qr, Ui.lp(Ui.dp(this, 220), Ui.dp(this, 220)));
+-            content.addView(wrap);
+-            content.addView(Ui.spacer(this, 8));
+-        }
+-        if ("omsp".equals(provider)) {
+-            EditText address = new EditText(this);
+-            address.setHint("HTTPS 服务地址"); address.setText(omspEndpoint);
+-            content.addView(address);
+-            address.addTextChangedListener(new android.text.TextWatcher() {
+-                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+-                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+-                @Override public void afterTextChanged(android.text.Editable s) { omspEndpoint = s.toString().trim(); }
+-            });
+-        }
+-        EditText token = new EditText(this);
+-        token.setHint("Token（留空则扫码）");
+-        token.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+-        content.addView(token);
+-        content.addView(Ui.button(this, "使用 Token 登录", true, v -> {
+-            final String t = token.getText().toString().trim();
+-            if (t.isEmpty()) startQrLogin(provider);
+-            else if (provider.equals("omsp")) {
+-                if (!OmspClient.validEndpoint(omspEndpoint)) { setStatus("请输入有效的 HTTPS 服务地址。"); return; }
+-                verifyToken(provider, t);
+-            } else verifyToken(provider, t);
+-        }));
+-        content.addView(Ui.button(this, "生成二维码", false, v -> {
+-            if (provider.equals("omsp") && !OmspClient.validEndpoint(omspEndpoint)) { setStatus("请输入有效的 HTTPS 服务地址。"); return; }
+-            startQrLogin(provider);
+-        }));
+-        if ("netease".equals(provider)) {
+-            content.addView(Ui.button(this, "官方网页登录 / 安全验证", false, v -> openOfficialLogin()));
+-        }
+-        content.addView(Ui.button(this, provider.equals("netease") ? "登录 OMSP 来源" : "登录网易云音乐", false, v -> {
+-            loginAttempt++;
+-            authProvider = provider.equals("netease") ? "omsp" : "netease";
+-            authPhase = ""; authImage = null; render();
+-        }));
+-        content.addView(Ui.button(this, "退出登录", false, v -> {
+-            loginAttempt++;
+-            if ("netease".equals(provider)) { cookie = ""; neteaseUid = "0"; } else { omspToken = ""; }
+-            authPhase = ""; authImage = null; saveState(); render();
+-        }));
+-    }
+-
+-    private String authProvider = "netease";
+-    private String authPhase = "";
+-    private Bitmap authImage;
+-    private int officialLoginAttempt = -1;
+-
+-    private void openOfficialLogin() {
+-        officialLoginAttempt = ++loginAttempt; authProvider = "netease"; authImage = null;
+-        authPhase = "请在官方网页自行登录或完成验证；返回后仍需验证账号。";
+-        render();
+-        try { startActivityForResult(new Intent(this, OfficialLoginActivity.class), OfficialLoginActivity.REQUEST_CODE); }
+-        catch (RuntimeException unavailable) {
+-            officialLoginAttempt = -1;
+-            authPhase = "无法打开官方登录页，请确认系统 WebView 可用；原有连接未更改。"; render();
+-        }
+-    }
+-
+-    private void startQrLogin(final String provider) {
+-        final int attempt = ++loginAttempt;
+-        final String endpoint = omspEndpoint;
+-        // QR issue and every poll share the server's anonymous NMTID/session context.
+-        // Never seed a new account challenge with the previous account's credential.
+-        final NetEaseClient netease = "netease".equals(provider) ? new NetEaseClient("") : null;
+-        authProvider = provider;
+-        authPhase = "正在获取二维码…";
+-        authImage = null;
+-        render();
+-        pool.execute(() -> {
+-            try {
+-                final String key;
+-                final Bitmap image;
+-                if ("netease".equals(provider)) {
+-                    JSONObject body = netease.qrKey();
+-                    key = body.optString("unikey", "");
+-                    image = QrCode.make(NetEaseAuth.qrUrl(key), 360);
+-                } else {
+-                    String address = endpoint.trim();
+-                    if (!OmspClient.validEndpoint(address)) throw new IllegalArgumentException("请输入有效的 HTTPS 服务地址。");
+-                    OmspClient client = new OmspClient(address, "");
+-                    JSONObject keyBody = client.qrKey();
+-                    key = keyBody.optString("unikey", "");
+-                    JSONObject create = client.qrCreate(key);
+-                    String qr = create.optString("qrurl", "");
+-                    image = QrCode.make(qr, 360);
+-                }
+-                main.post(() -> {
+-                    if (attempt != loginAttempt) return;
+-                    authImage = image; authPhase = "waiting"; render();
+-                    long deadline = SystemClock.elapsedRealtime() + 180000L;
+-                    main.postDelayed(() -> joinQrLogin(provider, key, deadline, attempt, endpoint, netease), 3000);
+-                });
+-            } catch (final Exception e) {
+-                main.post(() -> {
+-                    if (attempt != loginAttempt) return;
+-                    authPhase = "netease".equals(provider) ? "获取二维码失败（NCM_ISSUE_" + NetEaseAuth.safeCode(e) + "），请稍后重试。"
+-                        : "获取二维码失败，请检查网络或服务地址。";
+-                    render();
+-                });
+-            }
+-        });
+-    }
+-
+-    private void joinQrLogin(final String provider, final String key, final long deadline, final int attempt, final String endpoint,
+-                             final NetEaseClient netease) {
+-        if (attempt != loginAttempt) return;
+-        if (SystemClock.elapsedRealtime() >= deadline) { authPhase = "二维码已过期，请重新生成。"; authImage = null; render(); return; }
+-        pool.execute(() -> {
+-            try {
+-                JSONObject result;
+-                if ("netease".equals(provider)) result = netease.qrCheck(key);
+-                else result = new OmspClient(endpoint, "").qrCheck(key);
+-                int status = "netease".equals(provider) ? NetEaseAuth.qrStatus(result.opt("code")) : result.optInt("status", -2);
+-                if (status == 2) {
+-                    final String credential = "netease".equals(provider)
+-                        ? result.optString("_sessionCookie", "")
+-                        : result.optString("cookie", "");
+-                    main.post(() -> {
+-                        if (attempt == loginAttempt && (!"omsp".equals(provider) || endpoint.equals(omspEndpoint)))
+-                            loginWithCredential(provider, credential);
+-                    });
+-                    return;
+-                }
+-                if (status == 0 || status == 1) {
+-                    final String message = status == 1 ? "confirm" : "waiting";
+-                    main.post(() -> {
+-                        if (attempt != loginAttempt) return;
+-                        if (!message.equals(authPhase)) { authPhase = message; render(); }
+-                        main.postDelayed(() -> joinQrLogin(provider, key, deadline, attempt, endpoint, netease), 3000);
+-                    });
+-                } else {
+-                    main.post(() -> {
+-                        if (attempt != loginAttempt) return;
+-                        authPhase = status == -1 ? "二维码已过期，请重新生成。" : "登录失败，请重新生成二维码。";
+-                        authImage = null; render();
+-                    });
+-                }
+-            } catch (Exception e) {
+-                final String safe = NetEaseAuth.safeCode(e);
+-                main.post(() -> {
+-                    if (attempt != loginAttempt) return;
+-                    boolean retry = !"netease".equals(provider) || "NETWORK".equals(safe) || "TIMEOUT".equals(safe) || safe.matches("HTTP_5[0-9]{2}");
+-                    if (retry) {
+-                        if ("netease".equals(provider)) {
+-                            authPhase = "网络暂不可用，正在重试（NCM_POLL_" + safe + "）"; render();
+-                        }
+-                        main.postDelayed(() -> joinQrLogin(provider, key, deadline, attempt, endpoint, netease), 3000);
+-                    } else {
+-                        authPhase = "API_8821".equals(safe)
+-                            ? "扫码未获授权（NCM_POLL_API_8821）。请使用下方官方网页登录，由官网处理必要的登录或验证；无需反复生成二维码。"
+-                            : "二维码状态检查失败（NCM_POLL_" + safe + "）。请在网易云官方App确认账号状态，或使用官方网页登录。";
+-                        authImage = null; render();
+-                    }
+-                });
+-            }
+-        });
+-    }
+-
+-    private void verifyToken(final String provider, final String token) {
+-        final int attempt = ++loginAttempt;
+-        final String endpoint = omspEndpoint;
+-        final String credential = "netease".equals(provider) ? NetEaseAuth.normalizeCredential(token) : token;
+-        authImage = null;
+-        if (credential == null || credential.isEmpty() || credential.indexOf('\r') >= 0 || credential.indexOf('\n') >= 0) {
+-            authPhase = "登录凭证格式无效"; render(); return;
+-        }
+-        authPhase = "正在验证账号…"; render();
+-        pool.execute(() -> {
+-            try {
+-                if ("netease".equals(provider)) {
+-                    String uid = new NetEaseClient(credential).accountUid();
+-                    main.post(() -> {
+-                        if (attempt != loginAttempt) return;
+-                        cookie = credential; neteaseUid = uid; authPhase = "connected"; authImage = null;
+-                        discoveryRequested = false; saveState(); setStatus("已验证并保存在本机。"); render();
+-                    });
+-                } else {
+-                    JSONObject status = new OmspClient(endpoint, credential).status(credential);
+-                    String id = status.optString("id", "");
+-                    if (id.isEmpty()) throw new IllegalStateException("OMSP identity");
+-                    main.post(() -> {
+-                        if (attempt != loginAttempt || !endpoint.equals(omspEndpoint)) return;
+-                        omspToken = credential; authPhase = "connected"; authImage = null;
+-                        discoveryRequested = false; saveState(); setStatus("已验证并保存在本机。"); render();
+-                    });
+-                }
+-            } catch (Exception e) {
+-                final String safe = NetEaseAuth.safeCode(e);
+-                main.post(() -> {
+-                    if (attempt != loginAttempt) return;
+-                    authPhase = "netease".equals(provider) ? "账号验证未通过（NCM_ACCOUNT_" + safe + "），原有连接未更改。"
+-                        : "登录失败，原有连接未更改。";
+-                    render();
+-                });
+-            }
+-        });
+-    }
+-
+-    private void loginWithCredential(String provider, String credential) {
+-        if ("netease".equals(provider)) credential = NetEaseAuth.normalizeCredential(credential);
+-        if (credential == null || credential.isEmpty()) {
+-            authPhase = "netease".equals(provider) ? "扫码已授权，但未收到有效登录凭证（NCM_SESSION_MISSING_SESSION）。请重新生成二维码。"
+-                : "登录失败，请检查网络和登录信息后重试。";
+-            authImage = null; render(); return;
+-        }
+-        authImage = null;
+-        verifyToken(provider, credential);
+     }
+@@ -2455,8 +2260,13 @@
+         final int generation = ++detailGeneration;
+-        if (cookie.isEmpty()) { loading = false; render(); return; }
++        if (cookie.isEmpty() && omspToken.isEmpty()) { loading = false; render(); return; }
++        final String credential = cookie, uid = neteaseUid, endpoint = omspEndpoint, token = omspToken, serviceUid = omspUid;
+         pool.execute(() -> {
+             List<Entry> rows = new ArrayList<>();
+-            try { rows = new NetEaseClient(cookie).playlists(Long.parseLong(neteaseUid)); } catch (Exception e) {
+-                try { rows = new NetEaseClient(cookie).playlists(); } catch (Exception ignored) {}
+-            }
++            if (!credential.isEmpty()) try { rows.addAll(new NetEaseClient(credential).playlists(Long.parseLong(uid))); }
++            catch (Exception ignored) { }
++            if (!token.isEmpty()) try {
++                OmspClient service = new OmspClient(endpoint, token);
++                String id = serviceUid.isEmpty() ? QrAttempt.userId(service.status(token).opt("id")) : serviceUid;
++                rows.addAll(service.playlists(id));
++            } catch (Exception ignored) { }
+             final List<Entry> result = rows;
+@@ -2476,2 +2286,3 @@
+         final int generation = ++searchGeneration;
++        final String endpoint = omspEndpoint, token = omspToken;
+         pool.execute(() -> {
+@@ -2481,4 +2292,4 @@
+                 else rows.addAll(new NetEaseClient("").search(keyword, kind, 0));
+-                if (!omspEndpoint.isEmpty() && OmspClient.validEndpoint(omspEndpoint)) {
+-                    rows.addAll(new OmspClient(omspEndpoint, omspToken).search(keyword, kind, 0));
++                if (!endpoint.isEmpty() && OmspClient.validEndpoint(endpoint)) {
++                    rows.addAll(new OmspClient(endpoint, token).search(keyword, kind, 0));
+                 }
+@@ -3025,2 +2836,3 @@
+         final Entry target = track;
++        final String endpoint = omspEndpoint, token = omspToken;
+         pool.execute(() -> {
+@@ -3031,4 +2843,4 @@
+                     ok = row.optInt("code", 200) == 200;
+-                } else if ("omsp".equals(target.provider) && OmspClient.validEndpoint(omspEndpoint)) {
+-                    new OmspClient(omspEndpoint, omspToken).favorite(target.id, wanted);
++                } else if ("omsp".equals(target.provider) && OmspClient.validEndpoint(endpoint)) {
++                    new OmspClient(endpoint, token).favorite(target.id, wanted);
+                     ok = true;
+@@ -3050,2 +2862,3 @@
+         setStatus("正在准备下载");
++        final String endpoint = omspEndpoint, token = omspToken;
+         pool.execute(() -> {
+@@ -3055,3 +2868,3 @@
+                 else if ("omsp".equals(track.provider)) {
+-                    JSONObject d = new OmspClient(omspEndpoint, omspToken).detail(track.id, track.owner, "320000");
++                    JSONObject d = new OmspClient(endpoint, token).detail(track.id, track.owner, "320000");
+                     JSONObject meta = d.optJSONObject("meta"); url = meta == null ? d.optString("url", "") : meta.optString("url", "");
+@@ -3090,3 +2903,4 @@
+         if (active == this) active = null;
+-        playbackGeneration++; searchGeneration++; detailGeneration++; feedGeneration++; loginAttempt++;
++        if (loginSheet != null) loginSheet.dismiss();
++        playbackGeneration++; searchGeneration++; detailGeneration++; feedGeneration++;
+         saveQueue(); releasePlayer();
+--- previous/app/src/main/java/zone/yby/edgemusic/NetEaseClient.java
++++ current/app/src/main/java/zone/yby/edgemusic/NetEaseClient.java
+@@ -164,2 +164,3 @@
+         if (profile == null) throw new NetEaseAuth.Failure("INVALID_PROFILE");
++        QrAttempt.text(profile.opt("nickname"), 256, "INVALID_PROFILE");
+         return NetEaseAuth.accountId(profile.opt("userId"));
+--- previous/app/src/main/java/zone/yby/edgemusic/OmspClient.java
++++ current/app/src/main/java/zone/yby/edgemusic/OmspClient.java
+@@ -27,8 +27,3 @@
+     public static boolean validEndpoint(String value) {
+-        if (value == null || !value.matches("(?i)https://[^\\s#\\\\]+") || value.contains("@")) return false;
+-        try {
+-            URL url = new URL(value);
+-            return url.getHost() != null && !url.getHost().isEmpty() &&
+-                url.getUserInfo() == null;
+-        } catch (Exception e) { return false; }
++        return QrAttempt.validEndpoint(value);
+     }
+@@ -36,2 +31,3 @@
+     private String request(String path, Map<String, String> fields, String method, String credential) throws Exception {
++        if (!validEndpoint(endpoint)) throw new NetEaseAuth.Failure("INVALID_ENDPOINT");
+         int q = endpoint.indexOf('?');
+@@ -48,19 +44,32 @@
+         HttpURLConnection c = (HttpURLConnection) url.openConnection();
+-        c.setRequestMethod(method);
+-        c.setConnectTimeout(8000);
+-        c.setReadTimeout(15000);
+-        c.setInstanceFollowRedirects(false);
+-        c.setRequestProperty("Client", "EdgeMusic-30005000");
+-        if (credential != null && !credential.isEmpty()) c.setRequestProperty("Token", credential);
+-        int code = c.getResponseCode();
+-        if (code != 200) throw new IllegalStateException("HTTP " + code);
+-        StringBuilder out = new StringBuilder();
+-        try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
+-            String line;
+-            while ((line = r.readLine()) != null) out.append(line);
+-        }
+-        JSONObject envelope = new JSONObject(out.toString());
+-        Object data = envelope.opt("data");
+-        if (envelope.optInt("code", -1) != 0 || data == null) throw new IllegalStateException("OMSP envelope");
+-        return data.toString();
++        try {
++            c.setRequestMethod(method);
++            c.setConnectTimeout(8000);
++            c.setReadTimeout(QrAttempt.readTimeout(endpoint, path));
++            c.setInstanceFollowRedirects(false);
++            c.setUseCaches(false);
++            c.setRequestProperty("Cache-Control", "no-store, no-cache");
++            c.setRequestProperty("Client", "EdgeMusic-30005000");
++            if (credential != null && !credential.isEmpty())
++                c.setRequestProperty("Token", QrAttempt.text(credential, 65536, "INVALID_SESSION"));
++            int code = c.getResponseCode();
++            if (code != 200) throw new NetEaseAuth.Failure("HTTP_" + code);
++            StringBuilder out = new StringBuilder();
++            try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
++                char[] chunk = new char[4096]; int n;
++                while ((n = r.read(chunk)) != -1) {
++                    if (path.startsWith("/connect/") && out.length() + n > 1100000) throw new NetEaseAuth.Failure("INVALID_SIZE");
++                    out.append(chunk, 0, n);
++                }
++            }
++            JSONObject envelope = new JSONObject(out.toString());
++            Object data = envelope.opt("data"), raw = envelope.opt("code");
++            if (!(raw instanceof Number) || ((Number)raw).doubleValue() != 0 || envelope.isNull("data")) {
++                if ((raw instanceof Integer || raw instanceof Long) && ((Number)raw).longValue() != 0)
++                    throw new NetEaseAuth.Failure("API_" + raw);
++                throw new NetEaseAuth.Failure("INVALID_ENVELOPE");
++            }
++            if (path.startsWith("/connect/") && !(data instanceof JSONObject)) throw new NetEaseAuth.Failure("INVALID_DATA");
++            return data.toString();
++        } finally { c.disconnect(); }
+     }
+--- previous/app/src/main/java/zone/yby/edgemusic/QrCode.java
++++ current/app/src/main/java/zone/yby/edgemusic/QrCode.java
+@@ -3,2 +3,3 @@
+ import android.graphics.Bitmap;
++import android.graphics.BitmapFactory;
+ import android.graphics.Color;
+@@ -12,2 +13,18 @@
+ public final class QrCode {
++    /** A data image is already a QR. Decode locally with size bounds, never fetch it. */
++    public static Bitmap render(String payload) throws NetEaseAuth.Failure {
++        Bitmap result;
++        if (payload.startsWith("data:")) {
++            byte[] bytes = android.util.Base64.decode(payload.substring(payload.indexOf(',') + 1), android.util.Base64.NO_WRAP);
++            BitmapFactory.Options options = new BitmapFactory.Options(); options.inJustDecodeBounds = true;
++            BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
++            if (options.outWidth < 21 || options.outHeight < 21 || options.outWidth > 2048 || options.outHeight > 2048
++                    || !("image/png".equals(options.outMimeType) || "image/jpeg".equals(options.outMimeType)
++                    || "image/webp".equals(options.outMimeType))) throw new NetEaseAuth.Failure("INVALID_IMAGE");
++            options.inJustDecodeBounds = false;
++            result = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
++        } else result = make(payload, 540);
++        if (result == null) throw new NetEaseAuth.Failure("INVALID_IMAGE");
++        return result;
++    }
+     public static Bitmap make(String text, int size) {

@@ -1,0 +1,37 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'zone.yby.edgemusic'
+    // Official architecture-independent API 34 platform; arm64 AAPT2 is
+    // configured in gradle.properties for this on-device build environment.
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'zone.yby.edgemusic'
+        minSdk 23
+        targetSdk 33
+        versionCode 30005014
+        versionName '3.5.0-android.14-dev'
+    }
+
+    // Retain historical sources for regression tests, but ship no web login Activity.
+    sourceSets.main.java.exclude '**/OfficialLoginActivity.java'
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation files('libs/zxing-core-3.4.1.jar')
+}

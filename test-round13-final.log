@@ -1,0 +1,83 @@
+
+=== tests/run-artwork-tests.sh ===
+ArtworkRulesTest: 182 checks passed
+
+=== tests/run-cover-tests.sh ===
+CoverTest: 148 checks passed; synthetic transport, no sockets
+
+=== tests/run-dynamics-tests.sh ===
+PcmDynamicsTest: 1343 checks passed
+Core Dynamics differential: 432 numeric scenarios, 29376 pulse/band probes matched (original Core type erasure)
+(node:21286) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+=== tests/run-follow-tests.sh ===
+LyricFollowTest: 4095 checks passed
+
+=== tests/run-layout-tests.sh ===
+LayoutRulesTest: 237 checks passed
+
+=== tests/run-listening-tests.sh ===
+ListeningLedgerTest: 330 assertions passed
+
+=== tests/run-lyric-document-tests.sh ===
+LyricDocumentTest: 84 assertions passed
+Core LyricDocument differential: 150 invented decode/encode cases matched (original cleanLyrics + Lyrics)
+
+=== tests/run-lyric-sources-tests.sh ===
+LyricSourcesTest: 148 checks passed
+
+=== tests/run-lyrics-tests.sh ===
+LyricParserTest: 232 assertions passed
+Core Lyrics differential: 483 invented cases, 6519 position probes matched (Node built-in type erasure)
+
+=== tests/run-netease-auth-tests.sh ===
+NetEaseAuthTest: 215 checks passed
+
+=== tests/run-official-login-tests.sh ===
+OfficialLoginPolicyTest: 49 checks passed
+
+=== tests/run-order-tests.sh ===
+PlaybackOrderTest: 3909 assertions passed
+
+=== tests/run-pcm-clock-tests.sh ===
+PcmClockTest: 240493 checks passed
+
+=== tests/run-pcm-frames-tests.sh ===
+PcmFramesTest: 20144 checks passed
+
+=== tests/run-playback-tests.sh ===
+PlaybackRulesTest: 18 checks passed
+
+=== tests/run-player-visuals-tests.sh ===
+PlayerVisualsTest: 2371 checks passed
+Core Palette differential: 2048 color pairs, light/dark matched (original type-erased Core)
+(node:22348) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+=== tests/run-qr-attempt-tests.sh ===
+QrAttemptTest: 753 checks passed
+
+=== tests/run-recommendation-tests.sh ===
+RecommendationTest: 33 cases, 215 assertions, 0 failures
+
+=== tests/run-shell-tests.sh ===
+ShellPresentationTest: 796 checks passed
+PanelStateTest: 216 checks passed
+
+=== tests/run-stream-tests.sh ===
+StreamRequestTest: 169 checks passed
+StreamTransportTest: 89 checks passed; 10 synthetic responses, no sockets
+
+=== tests/run-sweep-tests.sh ===
+SweepTimingTest: 2229 checks passed
+
+=== tests/run-web-load-tests.sh ===
+OfficialPageLoadTest: 61 checks passed
+...........
+----------------------------------------------------------------------
+Ran 11 tests in 1.251s
+
+OK
+unchanged: /root/workspace/EdgeMusic-Android/app/src/main/res/values/core_strings.xml
+unchanged: /root/workspace/EdgeMusic-Android/app/src/main/res/values-en/core_strings.xml

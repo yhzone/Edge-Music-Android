@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_base">#202232</color>
+    <color name="widget_shade">#AF10111C</color>
+    <color name="widget_text">#FFFAF8</color>
+    <color name="widget_sub">#D7FFFAF8</color>
+    <color name="widget_active">#FF7296</color>
+    <color name="widget_pill">#30FFFFFF</color>
+    <color name="widget_dark">#171723</color>
+
+    <style name="widget_frame" parent="widget_frame_common" />
+    <style name="widget_frame_common">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:background">@drawable/widget_base</item>
+    </style>
+    <style name="widget_backdrop">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:scaleType">centerCrop</item>
+        <item name="android:foreground">@color/widget_shade</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+    <style name="widget_cover" parent="widget_cover_common" />
+    <style name="widget_cover_common">
+        <item name="android:background">@drawable/widget_pill</item>
+        <item name="android:src">@drawable/widget_placeholder</item>
+        <item name="android:contentDescription">@string/core_open_player</item>
+        <item name="android:scaleType">centerCrop</item>
+    </style>
+    <style name="widget_title">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:text">@string/core_product_name</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/widget_text</item>
+    </style>
+    <style name="widget_subtitle" parent="widget_title">
+        <item name="android:text">@string/core_form_music</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textStyle">normal</item>
+        <item name="android:textColor">@color/widget_sub</item>
+        <item name="android:layout_marginTop">3dp</item>
+    </style>
+    <style name="widget_line" parent="widget_title">
+        <item name="android:layout_height">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:maxLines">2</item>
+        <item name="android:text">@string/core_form_music</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textStyle">normal</item>
+    </style>
+    <style name="widget_button">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:scaleType">centerInside</item>
+        <item name="android:background">?android:attr/selectableItemBackgroundBorderless</item>
+    </style>
+</resources>

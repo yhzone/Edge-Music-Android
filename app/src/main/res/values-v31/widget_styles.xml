@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="widget_frame" parent="widget_frame_common">
+        <item name="android:clipToOutline">true</item>
+    </style>
+    <style name="widget_cover" parent="widget_cover_common">
+        <item name="android:clipToOutline">true</item>
+    </style>
+</resources>

@@ -1,0 +1,52 @@
+60afdcfd587676d466b41a48debf280cf13637b9
+Verifies
+Verified using v1 scheme (JAR signing): true
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+Signer #1 certificate DN: C=US, O=Android, CN=Android Debug
+Signer #1 certificate SHA-256 digest: b3056b9115c37822fcd9cf00883fd2422fe8a143eb9036421fd24be130e1f307
+Signer #1 certificate SHA-1 digest: 7ee348f441018033b5f82f4cc9d7ff4b28f0bb28
+Signer #1 certificate MD5 digest: 7303d07d8424fb573dad4e50abf03bae
+Signer #1 key algorithm: RSA
+Signer #1 key size (bits): 2048
+Signer #1 public key SHA-256 digest: ee8d6f850692830cf89856d5b4f507ffb6b10caf5b675c6362e3ba58bde91f1c
+Signer #1 public key SHA-1 digest: b5dfcbf6527cdabbb52703c92a556ad901d959bc
+Signer #1 public key MD5 digest: 8d85a2cb65b6c97d01076a6a741c5c60
+WARNING: META-INF/com/android/build/gradle/app-metadata.properties not protected by signature. Unauthorized modifications to this JAR entry will not be detected. Delete or move the entry outside of META-INF/.
+package: name='zone.yby.edgemusic' versionCode='30005005' versionName='3.5.0-android.5-dev' platformBuildVersionName='14' platformBuildVersionCode='34' compileSdkVersion='34' compileSdkVersionCodename='14'
+sdkVersion:'23'
+targetSdkVersion:'33'
+uses-permission: name='android.permission.INTERNET'
+uses-permission: name='android.permission.FOREGROUND_SERVICE'
+uses-permission: name='android.permission.POST_NOTIFICATIONS'
+uses-permission: name='android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK'
+application-label:'云享社'
+application-label-en:'MusicEnjoy'
+application-icon-160:'res/drawable-nodpi-v4/app_icon.png'
+application-icon-65535:'res/drawable-nodpi-v4/app_icon.png'
+application: label='云享社' icon='res/drawable-nodpi-v4/app_icon.png'
+application-debuggable
+launchable-activity: name='zone.yby.edgemusic.MainActivity'  label='' icon=''
+feature-group: label=''
+  uses-feature: name='android.hardware.faketouch'
+  uses-implied-feature: name='android.hardware.faketouch' reason='default feature for all apps'
+main
+other-services
+supports-screens: 'small' 'normal' 'large' 'xlarge'
+supports-any-density: 'true'
+locales: '--_--' 'en'
+densities: '160' '65535'
+* daemon not running; starting now at tcp:5037
+* daemon started successfully
+List of devices attached
+
+LINT_SEVERITY {'Warning': 428}
+LINT_TYPES {'InlinedApi': 1, 'OldTargetApi': 1, 'UnusedAttribute': 1, 'PluralsCandidate': 13, 'DrawAllocation': 1, 'UnusedResources': 400, 'IconLauncherShape': 1, 'ViewConstructor': 8, 'ClickableViewAccessibility': 2}
+FILE app/src/main/java/zone/yby/edgemusic/MainActivity.java BYTES 171605 SHA256 b704a03d08f06860559a5753f4c4f3fae893e7fbdca14e61de0a09636c11f628
+MAIN_LINES 3033
+FILE app/build/outputs/apk/debug/app-debug.apk BYTES 744756 SHA256 23e97bdfb9d763bbbe82968b6c902a08f7ed13971ab54279f3a3d0e958729223
+FILE app/build/outputs/apk/release/app-release-unsigned.apk BYTES 467379 SHA256 2c7a18c8f07892688c9d3dd60a078abffcef2886ebe61983203e2f9c51bae8e2
+JAVA_CHECKS 12383

@@ -1,0 +1,53 @@
+Verifies
+Verified using v1 scheme (JAR signing): true
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+Signer #1 certificate DN: C=US, O=Android, CN=Android Debug
+Signer #1 certificate SHA-256 digest: b3056b9115c37822fcd9cf00883fd2422fe8a143eb9036421fd24be130e1f307
+Signer #1 certificate SHA-1 digest: 7ee348f441018033b5f82f4cc9d7ff4b28f0bb28
+Signer #1 certificate MD5 digest: 7303d07d8424fb573dad4e50abf03bae
+Signer #1 key algorithm: RSA
+Signer #1 key size (bits): 2048
+Signer #1 public key SHA-256 digest: ee8d6f850692830cf89856d5b4f507ffb6b10caf5b675c6362e3ba58bde91f1c
+Signer #1 public key SHA-1 digest: b5dfcbf6527cdabbb52703c92a556ad901d959bc
+Signer #1 public key MD5 digest: 8d85a2cb65b6c97d01076a6a741c5c60
+WARNING: META-INF/com/android/build/gradle/app-metadata.properties not protected by signature. Unauthorized modifications to this JAR entry will not be detected. Delete or move the entry outside of META-INF/.
+package: name='zone.yby.edgemusic' versionCode='30005007' versionName='3.5.0-android.7-dev' platformBuildVersionName='14' platformBuildVersionCode='34' compileSdkVersion='34' compileSdkVersionCodename='14'
+sdkVersion:'23'
+targetSdkVersion:'33'
+uses-permission: name='android.permission.INTERNET'
+uses-permission: name='android.permission.FOREGROUND_SERVICE'
+uses-permission: name='android.permission.POST_NOTIFICATIONS'
+uses-permission: name='android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK'
+application-label:'云享社'
+application-label-en:'MusicEnjoy'
+application-icon-160:'res/drawable-nodpi-v4/app_icon.png'
+application-icon-65535:'res/drawable-nodpi-v4/app_icon.png'
+application: label='云享社' icon='res/drawable-nodpi-v4/app_icon.png'
+application-debuggable
+launchable-activity: name='zone.yby.edgemusic.MainActivity'  label='' icon=''
+feature-group: label=''
+  uses-feature: name='android.hardware.faketouch'
+  uses-implied-feature: name='android.hardware.faketouch' reason='default feature for all apps'
+main
+other-activities
+other-services
+supports-screens: 'small' 'normal' 'large' 'xlarge'
+supports-any-density: 'true'
+locales: '--_--' 'en'
+densities: '160' '65535'
+List of devices attached
+
+APK_BYTES 782616 APK_SHA256 436c8b612b6fc71de47037de054ddca1baab6b6e3354f53feedc31d3629db67b
+LINT_SEVERITY {'Warning': 433}
+LINT_IDS {'InlinedApi': 1, 'OldTargetApi': 1, 'UnusedAttribute': 1, 'PluralsCandidate': 13, 'SetJavaScriptEnabled': 1, 'DrawAllocation': 1, 'UnusedResources': 400, 'IconLauncherShape': 1, 'ViewConstructor': 8, 'ClickableViewAccessibility': 2, 'SetTextI18n': 4}
+JAVA_CHECKS 14169
+SOURCE MainActivity LINES 3098 SHA256 80fa06fd55ccd222f7b70744a7355893344d7d966d0fde9ea4a40d3bc322d464
+SOURCE OfficialLoginActivity LINES 224 SHA256 6c48324cd8b1f07005aef99b0020a3dc189656c1074e2fb6323326dfbdb08b2c
+SOURCE OfficialLoginPolicy LINES 60 SHA256 6ff0c89344e12fdda0a5c68cfa03ea444623f2bbc4ec6d942d3fe4ea13acc793
+SOURCE LyricFiles LINES 125 SHA256 143bafaa70246002bac729cc3f3857d68e464aaab2cf28bc2cb95ac932d90bab
+SOURCE PcmDynamics LINES 91 SHA256 f345dee994cffdd14cffa65d3d011f99a8f68dc08ab3610c6bc46e0741b640de
+NEW_DEX_CLASSES_PRESENT

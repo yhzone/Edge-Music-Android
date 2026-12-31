@@ -1,0 +1,2032 @@
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -13,6 +13,6 @@
+         minSdk 23
+         targetSdk 33
+-        versionCode 30005012
+-        versionName '3.5.0-android.12-dev'
++        versionCode 30005013
++        versionName '3.5.0-android.13-dev'
+     }
+ 
+--- a/app/src/main/assets/licenses/SparkUI.txt
++++ b/app/src/main/assets/licenses/SparkUI.txt
+@@ -0,0 +1,21 @@
++MIT License
++
++Copyright (c) 2026 OSpark Team
++
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of this software and associated documentation files (the "Software"), to deal
++in the Software without restriction, including without limitation the rights
++to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++copies of the Software, and to permit persons to whom the Software is
++furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all
++copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++SOFTWARE.
+--- a/app/src/main/java/zone/yby/edgemusic/ArtworkRecovery.java
++++ b/app/src/main/java/zone/yby/edgemusic/ArtworkRecovery.java
+@@ -0,0 +1,19 @@
++package zone.yby.edgemusic;
++
++/** One main-thread selection. Combine independently arriving stream metadata and image failure. */
++final class ArtworkRecovery {
++    final String initial;
++    private boolean waiting, missing, used;
++    private String candidate = "";
++    ArtworkRecovery(String source, boolean waitForDetail) {
++        initial = source; missing = source.isEmpty(); waiting = waitForDetail;
++    }
++    void detail(String cover) { waiting = false; candidate = cover; }
++    void failed() { missing = true; }
++    // Empty = wait or finished. Null = one optional metadata lookup. Otherwise use the existing reply.
++    String take(boolean haveImage) {
++        if (used || !missing || waiting || haveImage) return "";
++        used = true;
++        return candidate.isEmpty() || candidate.equals(initial) ? null : candidate;
++    }
++}
+--- a/app/src/main/java/zone/yby/edgemusic/ArtworkRules.java
++++ b/app/src/main/java/zone/yby/edgemusic/ArtworkRules.java
+@@ -19,4 +19,5 @@
+     public static final int SHADOW_COLOR = 0x36000000;
+     public static final float ENTER_SCALE = .94f, ENTER_Y_DP = 8f;
++    public static final long SLOW_MS = 300L; // SparkUI 1.3.0 SparkMotion.durationSlow
+     public static final float GESTURE_THRESHOLD_DP = 32f;
+     public static final float RECORD_IMAGE_PERCENT = 65f;
+@@ -44,4 +45,15 @@
+         return Math.max(1f, Math.min(MAX_ART_DP,
+                 Math.min(widthDp - margin, heightDp - ART_BOTTOM_INSET_DP)));
++    }
++
++    /** A weight-1 Android child may temporarily have no space. Do not draw outside that slot. */
++    public static int artPixels(int width, int height, float density, boolean neighbors) {
++        int limit = Math.min(width, height);
++        if (limit <= 0) return 0;
++        return Math.min(limit, Math.max(1, Math.round(density * artSize(width / density, height / density, neighbors))));
++    }
++
++    public static int labelPixels(int side, boolean record) {
++        return record && side > 0 ? Math.max(1, Math.round(rotatingImageSize(side))) : side;
+     }
+ 
+@@ -93,12 +105,17 @@
+     public static final class Binding {
+         private String source;
+-        private boolean record;
++        private boolean record, loading, full;
+         private long generation;
++
++        public boolean matches(String url) { return source != null && source.equals(url); }
+ 
+         public boolean bind(String url, boolean disc) {
+             String key = url == null ? "" : url;
+-            if (key.equals(source) && disc == record) return false;
++            boolean same = matches(key);
++            if (same && disc == record) return false;
++            if (!same) full = false;
+             source = key;
+             record = disc;
++            loading = false;
+             generation++;
+             return true;
+@@ -107,4 +124,26 @@
+         public long ticket() { return generation; }
+         public boolean current(long ticket) { return generation != 0 && generation == ticket; }
++
++        /** Zero means no work. Each retry gets a fresh ticket, even for the same URL. */
++        public long request() {
++            if (source == null || source.isEmpty() || loading || full) return 0;
++            loading = true;
++            return ++generation;
++        }
++
++        public boolean complete(long ticket, boolean success) {
++            if (!loading || !current(ticket)) return false;
++            loading = false;
++            full = success;
++            return true;
++        }
++
++        public boolean allowsPreview(String url) {
++            return !full && matches(url) && !source.isEmpty();
++        }
++
++        public boolean hasFullImage(String url) {
++            return full && matches(url);
++        }
+     }
+ 
+--- a/app/src/main/java/zone/yby/edgemusic/CoverRequests.java
++++ b/app/src/main/java/zone/yby/edgemusic/CoverRequests.java
+@@ -30,8 +30,37 @@
+     }
+ 
++    private static final int PLAYER = 800, SESSION = 480, THUMB = 160;
++    private static final int MAX_ENTRIES = 256;
++
++    private final class Transfer implements Runnable {
++        final String address;
++        final Map<Integer, List<Callback<T>>> sizes = new LinkedHashMap<>();
++        boolean priority, started;
++        Transfer(String address) { this.address = address; }
++
++        @Override public void run() {
++            // A player request can promote a still-queued thumbnail. Only one worker wins.
++            synchronized (CoverRequests.this) {
++                if (started) return;
++                started = true;
++            }
++            load(this);
++        }
++    }
++
++    private final class Cached {
++        final String source;
++        final int side, bytes;
++        final T result;
++        Cached(String source, int side, T result) {
++            this.source = source; this.side = side; this.result = result;
++            bytes = loader.bytes(result);
++        }
++    }
++
+     private final Loader<T> loader;
+     private final Executor small, large, delivery;
+-    private final Map<String, Map<Integer, List<Callback<T>>>> pending = new HashMap<>();
+-    private final LinkedHashMap<String, T> cache = new LinkedHashMap<>(32, .75f, true);
++    private final Map<String, Transfer> pending = new HashMap<>();
++    private final LinkedHashMap<String, Cached> cache = new LinkedHashMap<>(32, .75f, true);
+     private final int budget;
+     private int used;
+@@ -44,32 +73,76 @@
+     void request(String source, int pixels, Callback<T> callback) {
+         int side = CoverSource.side(pixels);
+-        String address = CoverSource.address(source, side);
++        enqueue(CoverSource.address(source, side), side, side >= SESSION, callback);
++    }
++
++    private void enqueue(String address, int side, boolean priority, Callback<T> callback) {
+         if (address.isEmpty()) { delivery.execute(() -> callback.loaded(null)); return; }
+-        T hit;
++        Cached hit;
++        Transfer job = null;
+         synchronized (this) {
+             hit = cache.get(side + ":" + address);
+             if (hit == null) {
+-                Map<Integer, List<Callback<T>>> sizes = pending.get(address);
+-                boolean first = sizes == null;
+-                if (first) { sizes = new LinkedHashMap<>(); pending.put(address, sizes); }
+-                List<Callback<T>> waiters = sizes.get(side);
+-                if (waiters == null) { waiters = new ArrayList<>(); sizes.put(side, waiters); }
++                job = pending.get(address);
++                boolean first = job == null;
++                if (first) { job = new Transfer(address); pending.put(address, job); }
++                List<Callback<T>> waiters = job.sizes.get(side);
++                if (waiters == null) { waiters = new ArrayList<>(); job.sizes.put(side, waiters); }
+                 waiters.add(callback);
+-                if (!first) return;
++                if (!first && (!priority || job.priority || job.started)) return;
++                job.priority = priority;
+             }
+         }
+-        if (hit != null) delivery.execute(() -> callback.loaded(hit));
+-        else (side >= 480 ? large : small).execute(() -> load(address));
++        if (hit != null) delivery.execute(() -> callback.loaded(hit.result));
++        else (priority ? large : small).execute(job);
+     }
+ 
+-    private void load(String address) {
++    private synchronized T smaller(String source, int side) {
++        // Scan only on failure, including nonstandard high-DPI thumbnail sizes.
++        Cached best = null;
++        for (Cached item : cache.values()) {
++            if (item.side < side && (best == null || item.side > best.side) && item.source.equals(source)) best = item;
++        }
++        return best == null ? null : best.result;
++    }
++
++    private synchronized List<Callback<T>> take(Transfer job, int side) {
++        List<Callback<T>> waiters = job.sizes.remove(side);
++        if (job.sizes.isEmpty()) pending.remove(job.address);
++        return waiters;
++    }
++
++    private void load(Transfer job) {
++        String address = job.address;
++        // Only unsigned NetEase CDN URLs normalize across sizes. Preserve the entire
++        // path, other query parameters, fragment and any signed/third-party address.
++        String source = CoverSource.address(address, PLAYER);
+         byte[] bytes = null;
+-        try { bytes = loader.read(address); } catch (Exception | OutOfMemoryError ignored) { }
++        boolean retry = true;
++        try { bytes = loader.read(address); }
++        catch (Exception | OutOfMemoryError unavailable) { retry = false; }
+         while (true) {
+             int side;
+-            synchronized (this) { side = pending.get(address).keySet().iterator().next(); }
++            synchronized (this) { side = job.sizes.keySet().iterator().next(); }
+             T decoded = null;
+             if (bytes != null) {
+-                try { decoded = loader.decode(bytes, side); } catch (RuntimeException | OutOfMemoryError ignored) { }
++                try { decoded = loader.decode(bytes, side); }
++                catch (RuntimeException invalid) { /* treat like an unsupported image */ }
++                catch (OutOfMemoryError exhausted) { retry = false; }
++            }
++            Cached fresh = decoded == null ? null : new Cached(source, side, decoded);
++            if (decoded == null && side >= SESSION && !source.isEmpty()) {
++                decoded = smaller(source, side);
++                if (decoded == null && retry && (side == PLAYER || side == SESSION)) {
++                    int next = side == PLAYER ? SESSION : THUMB;
++                    String resized = CoverSource.address(address, next);
++                    if (!resized.equals(address) && !resized.isEmpty()) {
++                        // A resized CDN address corresponds to exactly one side. Keep its
++                        // waiters pending until the smaller transfer delivers on main.
++                        enqueue(resized, next, true, fallback -> {
++                            for (Callback<T> callback : take(job, side)) callback.loaded(fallback);
++                        });
++                        return;
++                    }
++                }
+             }
+             final T result = decoded;
+@@ -77,16 +150,14 @@
+             boolean done;
+             synchronized (this) {
+-                if (result != null && loader.bytes(result) <= budget) {
+-                    while (used > budget - loader.bytes(result)) {
++                if (fresh != null && fresh.bytes <= budget) {
++                    while (cache.size() >= MAX_ENTRIES || used > budget - fresh.bytes) {
+                         String oldest = cache.keySet().iterator().next();
+-                        used -= loader.bytes(cache.remove(oldest));
++                        used -= cache.remove(oldest).bytes;
+                     }
+-                    cache.put(side + ":" + address, result);
+-                    used += loader.bytes(result);
++                    cache.put(side + ":" + address, fresh);
++                    used += fresh.bytes;
+                 }
+-                Map<Integer, List<Callback<T>>> sizes = pending.get(address);
+-                waiters = sizes.remove(side);
+-                done = sizes.isEmpty();
+-                if (done) pending.remove(address);
++                waiters = take(job, side);
++                done = job.sizes.isEmpty();
+             }
+             for (Callback<T> callback : waiters) delivery.execute(() -> callback.loaded(result));
+--- a/app/src/main/java/zone/yby/edgemusic/CoverSource.java
++++ b/app/src/main/java/zone/yby/edgemusic/CoverSource.java
+@@ -23,6 +23,9 @@
+             if (!url.isEmpty()) return url;
+         }
+-        JSONObject album = row.optJSONObject("al");
+-        if (album == null) album = row.optJSONObject("album");
++        String nested = albumCover(row.optJSONObject("al"));
++        return nested.isEmpty() ? albumCover(row.optJSONObject("album")) : nested;
++    }
++
++    private static String albumCover(JSONObject album) {
+         if (album == null) return "";
+         String first = remote(album.optString("cover", "").trim());
+@@ -70,6 +73,9 @@
+         if (SIGNED.matcher(base).find()) return https;
+         String param = "param=" + side(pixels) + "y" + side(pixels);
+-        java.util.regex.Matcher match = PARAM.matcher(base);
+-        return (match.find() ? match.replaceFirst("$1" + param) : base + (base.contains("?") ? "&" : "?") + param) + tail;
++        // An ampersand in the path is not a query delimiter. Only mutate the query.
++        int query = base.indexOf('?');
++        if (query < 0) return base + "?" + param + tail;
++        java.util.regex.Matcher match = PARAM.matcher(base.substring(query));
++        return (match.find() ? base.substring(0, query) + match.replaceFirst("$1" + param) : base + "&" + param) + tail;
+     }
+ 
+--- a/app/src/main/java/zone/yby/edgemusic/LyricsPane.java
++++ b/app/src/main/java/zone/yby/edgemusic/LyricsPane.java
+@@ -198,4 +198,5 @@
+             if (!(child instanceof LineRow)) continue;
+             LineRow row = (LineRow) child;
++            if (!foreground) row.settle();
+             if (changed && (row.index == previous || row.index == active)) row.bind(row.index);
+             else row.words.sample(this.position, this.sampledAt, playing, foreground);
+@@ -250,5 +251,5 @@
+         released = true; cancelFollow();
+         for (int i = 0; i < list.getChildCount(); i++) {
+-            View child = list.getChildAt(i); if (child instanceof LineRow) ((LineRow) child).words.release();
++            View child = list.getChildAt(i); if (child instanceof LineRow) ((LineRow) child).dispose();
+         }
+         list.setAdapter(null);
+@@ -281,5 +282,5 @@
+             return;
+         }
+-        if (style.still || style.reduceMotion) {
++        if (noMotion()) {
+             list.setSelectionFromTop(active, (viewport - row.getHeight()) / 2); return;
+         }
+@@ -329,7 +330,11 @@
+         attached = false; cancelFollow();
+         for (int i = 0; i < list.getChildCount(); i++) {
+-            View child = list.getChildAt(i); if (child instanceof LineRow) ((LineRow) child).words.release();
++            View child = list.getChildAt(i); if (child instanceof LineRow) ((LineRow) child).dispose();
+         }
+         super.onDetachedFromWindow();
++    }
++
++    private boolean noMotion() {
++        return style.still || style.reduceMotion || (android.os.Build.VERSION.SDK_INT >= 26 && !android.animation.ValueAnimator.areAnimatorsEnabled());
+     }
+ 
+@@ -345,5 +350,6 @@
+         final WordSweepView words;
+         final TextView secondary;
+-        int index;
++        int index = -1;
++        float opacity;
+         LineRow() {
+             super(LyricsPane.this.getContext()); setOrientation(VERTICAL);
+@@ -356,14 +362,25 @@
+             setDescendantFocusability(FOCUS_BLOCK_DESCENDANTS);
+         }
++        void settle() { animate().cancel(); setAlpha(opacity); }
++        void dispose() { settle(); words.release(); }
+         void bind(int index) {
++            boolean recycled = this.index != index;
+             this.index = index; LyricParser.Line line = lines.get(index); boolean highlighted = index == active;
+             // WordSweepView applies the inactive -3sp itself; always pass the style's base size.
+             words.bind(line, style.size, style.centered, colors.muted, colors.accent,
+-                    highlighted, style.sweep, style.still, style.reduceMotion);
++                    highlighted, style.sweep, style.still, noMotion());
+             words.sample(position, sampledAt, playing, foreground);
+             String text = style.secondary == 1 ? line.translation : style.secondary == 2 ? line.phonetic : "";
+             if (text == null) text = "";
+             secondary.setText(text); secondary.setVisibility(text.isEmpty() ? GONE : VISIBLE);
+-            setAlpha(highlighted ? 1 : .72f); setContentDescription(line.text + (text.isEmpty() ? "" : ", " + text));
++            float goal = highlighted ? 1 : .72f;
++            boolean changed = opacity != goal;
++            opacity = goal;
++            if (recycled || !foreground || !attached || noMotion()) settle();
++            else if (changed) {
++                animate().cancel();
++                animate().alpha(goal).setInterpolator(PlayerMotion.EASE).setDuration(MotionRules.NORMAL).start();
++            }
++            setContentDescription(line.text + (text.isEmpty() ? "" : ", " + text));
+         }
+     }
+--- a/app/src/main/java/zone/yby/edgemusic/MainActivity.java
++++ b/app/src/main/java/zone/yby/edgemusic/MainActivity.java
+@@ -175,7 +175,13 @@
+     private PlayerBackdrop backdrop;
+     private PlayerBackdrop.Frames artFrames;
++    private ArtworkRecovery artRecovery;
+     private int artRevision, artBlur, artOpacity, bitrate, particleCount;
+     private boolean haptic, particles;
+     private String miniKey = "";
++    private LinearLayout miniSummary;
++    private FrameLayout miniArt;
++    private android.widget.ImageView miniPicture;
++    private String heartKey = "";
++    private View heartGlyph;
+     private final ExecutorService artWorker = Executors.newSingleThreadExecutor();
+     private boolean foregroundVisible;
+@@ -281,4 +287,5 @@
+     @Override protected void onPause() {
+         foregroundVisible = false;
++        paneMotion.stop(mainPane); backdrop.settle();
+         if (stagePane != null) stagePane.foreground(false);
+         if (playerArtwork != null) playerArtwork.setRunning(false);
+@@ -294,5 +301,5 @@
+         // Recheck elapsed time on return from a scanner. Do not cancel or issue a new challenge.
+         if (loginSheet != null) loginSheet.expire();
+-        if (playerArtwork != null) playerArtwork.setRunning(!reduceMotion && media != null && playerReady && media.isPlaying());
++        if (playerArtwork != null) playerArtwork.setRunning(playerArtwork.getParent() != null && !still() && media != null && playerReady && media.isPlaying());
+         if (media != null && playerReady) refreshPlaybackPosition(false); else updateLyricsPane();
+     }
+@@ -553,8 +560,16 @@
+     }
+ 
++    private boolean still() {
++        return reduceMotion || !foregroundVisible || (Build.VERSION.SDK_INT >= 26 && !android.animation.ValueAnimator.areAnimatorsEnabled());
++    }
++
+     private void applyPresentation() {
+         ShellPresentation next = ShellPresentation.derive(viewportWidth, viewportHeight, currentScreen, playerOrigin,
+             expanded, queueOpen, currentTrack() != null);
+-        paneMotion.before(mainPane, presentation, next, reduceMotion || !foregroundVisible);
++        paneMotion.before(mainPane, presentation, next, still());
++        if (!still() && presentation != null && !next.settings && !next.isImmersive && !presentation.pane.equals(next.pane)) {
++            paneMotion.leaveBars(root, presentation.miniPlayer && !next.miniPlayer ? miniBar : null,
++                presentation.tabs && !next.tabs ? navConstraint : null);
++        }
+         presentation = next;
+         foreground.setMaximumWidth(presentation.isImmersive ? 0 : presentation.settings ?
+@@ -581,5 +596,5 @@
+         lyricsHost.setVisibility("lyrics".equals(presentation.pane) ? View.VISIBLE : View.GONE);
+         splitHandle.setVisibility(presentation.sidePlayer ? View.VISIBLE : View.GONE);
+-        splitHandle.setColors(colors.muted, colors.accent);
++        splitHandle.setColors(colors.muted, colors.accent, reduceMotion);
+         if (presentation.sidePlayer) sizeSidePlayer();
+         // Preserve the source's reversible pane order without mirroring text or icon direction.
+@@ -602,8 +617,5 @@
+         Ui.colors = colors;
+         applyPresentation();
+-        boolean stage = "stage".equals(currentScreen);
+-        backdrop.display(colors, presentation.playerExpanded, stage,
+-            artFrames == null ? null : stage ? artFrames.stage : artFrames.backdrop, artOpacity, reduceMotion);
+-        windowLayer.setBackgroundColor(presentation.isImmersive ? Color.BLACK : colors.canvas);
++        paintBackdrop();
+         getWindow().setStatusBarColor(presentation.isImmersive ? Color.BLACK : colors.canvas);
+         getWindow().setNavigationBarColor(presentation.isImmersive ? Color.BLACK : colors.canvas);
+@@ -626,4 +638,10 @@
+     }
+ 
++    private void paintBackdrop() {
++        boolean stage = "stage".equals(currentScreen);
++        backdrop.display(colors, presentation.playerExpanded, stage, presentation.isImmersive,
++            artFrames == null ? null : stage ? artFrames.stage : artFrames.backdrop, artOpacity, still() || presentation.settings);
++    }
++
+     private void renderHeader() {
+         headerBar.removeAllViews();
+@@ -681,21 +699,41 @@
+     private void renderMini() {
+         boolean wasVisible = miniBar.getVisibility() == View.VISIBLE;
+-        miniBar.removeAllViews();
+-        Entry mtrack = currentTrack();
+-        boolean hidden = !presentation.miniPlayer;
+-        miniBar.setVisibility(hidden ? View.GONE : View.VISIBLE);
+-        if (hidden || mtrack == null) { miniKey = ""; return; }
++        Entry track = currentTrack();
++        boolean hidden = !presentation.miniPlayer || track == null;
++        if (hidden) {
++            miniBar.setVisibility(View.GONE); miniBar.removeAllViews(); miniKey = "";
++            miniPicture = null; miniArt = null; miniSummary = null; miniTitle = null; miniSub = null; return;
++        }
++        miniBar.setVisibility(View.VISIBLE);
+         miniBar.setBackground(Ui.round(colors.surface, 20, this));
+-        Entry track = mtrack;
+-        LinearLayout summary = Ui.row(this);
+-        summary.setContentDescription(getString(R.string.core_open_player) + " · " + track.title);
+-        summary.setOnClickListener(v -> openPlayer());
+-        PlayerArtwork.bindSwipe(summary, artworkActions);
+-        String source = Ui.cover(track);
+-        FrameLayout art = Ui.art(this, source, 42, 10, 192);
+-        summary.addView(art);
+-        if (!reduceMotion && foregroundVisible && !wasVisible) PlayerMotion.enter(miniBar, 10, 1);
+-        if (!reduceMotion && foregroundVisible && !source.equals(miniKey)) PlayerMotion.enter(art, 0, .97f);
+-        miniKey = source;
++        if (miniSummary == null) {
++            miniSummary = Ui.row(this);
++            miniSummary.setOnClickListener(v -> openPlayer());
++            PlayerArtwork.bindSwipe(miniSummary, artworkActions);
++            miniBar.addView(miniSummary, Ui.weight());
++        }
++        if (miniBar.getChildCount() > 1) miniBar.removeViews(1, miniBar.getChildCount() - 1);
++        miniSummary.setContentDescription(getString(R.string.core_open_player) + " · " + track.title);
++        if (miniSummary.getChildCount() > 1) miniSummary.removeViewAt(1);
++        String source = availableSource(track) ? Ui.cover(track) : "";
++        if (miniArt == null || !source.equals(miniKey)) {
++            miniKey = source;
++            if (miniArt != null) miniSummary.removeView(miniArt);
++            miniArt = Ui.art(this, "", 42, 10, 192);
++            miniSummary.addView(miniArt, 0);
++            miniPicture = new android.widget.ImageView(this);
++            miniPicture.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
++            miniArt.addView(miniPicture, new FrameLayout.LayoutParams(-1, -1));
++            if (!source.isEmpty()) {
++                android.widget.ImageView target = miniPicture;
++                if (artFrames != null && artFrames.source.equals(source)) showMini(source, artFrames.session);
++                else Ui.requestCover(source, 192, image -> {
++                    if (target == miniPicture && !isDestroyed()) showMini(source, image);
++                });
++            }
++        }
++        miniArt.setBackground(Ui.round(colors.accentSoft, 10, this));
++        ((TextView)miniArt.getChildAt(0)).setTextColor(colors.accent);
++        if (!still() && !wasVisible) PlayerMotion.enter(miniBar, 10, 1);
+         LinearLayout info = Ui.column(this);
+         info.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 8), 0);
+@@ -708,5 +746,5 @@
+         miniSub.setIncludeFontPadding(false);
+         info.addView(miniTitle); info.addView(Ui.spacer(this, 4)); info.addView(miniSub);
+-        summary.addView(info, Ui.weight()); miniBar.addView(summary, Ui.weight());
++        miniSummary.addView(info, Ui.weight());
+         boolean playing = media != null && playerReady && media.isPlaying();
+         boolean canPause = playing || "loading".equals(playbackPhase);
+@@ -718,7 +756,14 @@
+     }
+ 
++    private void showMini(String source, android.graphics.Bitmap image) {
++        if (image == null || miniPicture == null || miniPicture.getDrawable() != null || !source.equals(miniKey)) return;
++        miniPicture.setImageBitmap(image);
++        if (!still()) PlayerMotion.enter(miniArt, 0, .97f);
++    }
++
+     private void renderBottom() {
+         bottomNav.removeAllViews();
+         boolean topTab = presentation.tabs;
++        if (topTab && navConstraint.getVisibility() != View.VISIBLE && !still()) PlayerMotion.enter(navConstraint, 8, 1);
+         navConstraint.setVisibility(topTab ? View.VISIBLE : View.GONE);
+         if (!topTab) return;
+@@ -766,10 +811,13 @@
+         });
+         searchInput = null;
+-        if (playerArtwork != null) {
+-            playerArtwork.setRunning(false);
+-            if (playerArtwork.getParent() instanceof ViewGroup) ((ViewGroup)playerArtwork.getParent()).removeView(playerArtwork);
++        LinearLayout host = presentation.sidePlayer ? sideContent : "player".equals(presentation.pane) ? fullPlayerContent : null;
++        if (playerArtwork != null && host == null) playerArtwork.setRunning(false);
++        // Don't detach the animated view for a same-pane metadata, progress or palette refresh.
++        for (LinearLayout pane : new LinearLayout[]{fullPlayerContent, sideContent}) {
++            for (int i = pane.getChildCount() - 1; i >= 0; i--) {
++                if (pane != host || pane.getChildAt(i) != playerArtwork) pane.removeViewAt(i);
++            }
+         }
+         content.removeAllViews();
+-        fullPlayerContent.removeAllViews();
+         if (!"queue".equals(presentation.pane)) { queuePane = null; queueHost.removeAllViews(); }
+         if (!"lyrics".equals(presentation.pane) && lyricsPane != null) {
+@@ -828,5 +876,5 @@
+         LinearLayout mainContent = content;
+         try {
+-            settingsContent.removeAllViews(); sideContent.removeAllViews();
++            settingsContent.removeAllViews();
+             if (presentation.settingsWide) { content = settingsContent; renderSettings(); }
+             if (presentation.sidePlayer) {
+@@ -918,5 +966,5 @@
+                 });
+                 content.addView(Ui.ghost(this, getString(R.string.core_burst_demo), v -> {
+-                    if (!reduceMotion) PlayerMotion.burst(windowLayer, v, colors.accent, particleCount);
++                    if (!still()) PlayerMotion.burst(windowLayer, v, colors.accent, particleCount, 112);
+                 }));
+             }
+@@ -1987,5 +2035,10 @@
+         CoreIconView glyph = new CoreIconView(this, liked ? "heart-filled" : "heart", liked ? (colors.dark || night ? 0xffff8296 : 0xffc72c52) : night ? 0xfff2ede4 : colors.ink, 21);
+         float scale = pending ? .84f : liked ? 1.1f : 1;
+-        glyph.setScaleX(scale); glyph.setScaleY(scale);
++        String key = track.identity() + (night ? ":clock" : ":player");
++        float from = !still() && key.equals(heartKey) && heartGlyph != null ? heartGlyph.getScaleX() : scale;
++        if (heartGlyph != null) heartGlyph.animate().cancel();
++        heartKey = key; heartGlyph = glyph;
++        glyph.setScaleX(from); glyph.setScaleY(from);
++        if (from != scale) glyph.animate().scaleX(scale).scaleY(scale).setDuration(MotionRules.FAST).setInterpolator(PlayerMotion.EASE).start();
+         heart.addView(glyph, new FrameLayout.LayoutParams(side, side, Gravity.CENTER));
+         if (pending && !reduceMotion) {
+@@ -1998,5 +2051,5 @@
+             if (pending || !availableSource(track)) { toggleHeart(track); return; }
+             feedback(v);
+-            if (!liked && particles && !reduceMotion) PlayerMotion.burst(windowLayer, v, colors.accent, particleCount);
++            if (!liked && particles && !still()) PlayerMotion.burst(windowLayer, v, colors.accent, particleCount, 104);
+             toggleHeart(track);
+         });
+@@ -2015,13 +2068,15 @@
+             top.addView(iconButton("more-horizontal", getString(R.string.core_player_more), true,
+                 v -> playerMore(track)), Ui.lp(Ui.dp(this, 40), Ui.dp(this, 40)));
+-            content.addView(top);
++            content.addView(top, 0);
+         }
+         boolean playing = "playing".equals(playbackPhase);
+-        if (playerArtwork == null) playerArtwork = new PlayerArtwork(this, colors, track, neighbor(-1), neighbor(1), neighbors,
++        Entry visual = track != null && availableSource(track) ? track : null;
++        if (playerArtwork == null) playerArtwork = new PlayerArtwork(this, colors, visual, neighbor(-1), neighbor(1), neighbors,
+             recordArtwork, artworkRadius, "paused".equals(playbackPhase), artworkActions);
+-        playerArtwork.bind(colors, track, neighbor(-1), neighbor(1), neighbors, recordArtwork, artworkRadius,
++        playerArtwork.bind(colors, visual, neighbor(-1), neighbor(1), neighbors, recordArtwork, artworkRadius,
+             "paused".equals(playbackPhase), reduceMotion);
+-        playerArtwork.setRunning(playing && foregroundVisible && !reduceMotion);
+-        content.addView(playerArtwork, new LinearLayout.LayoutParams(-1, 0, 1));
++        if (artFrames != null && artFrames.source.equals(Ui.cover(visual))) playerArtwork.preview(artFrames.source, artFrames.preview);
++        playerArtwork.setRunning(playing && !still());
++        if (playerArtwork.getParent() == null) content.addView(playerArtwork, new LinearLayout.LayoutParams(-1, 0, 1));
+         LinearLayout identity = Ui.row(this);
+         LinearLayout song = Ui.column(this);
+@@ -2612,5 +2667,5 @@
+     private void selectArtwork(Entry track) {
+         final int ticket = ++artRevision;
+-        artFrames = null;
++        artFrames = null; artRecovery = null;
+         NowPlayingWidget.trackChanged();
+         if (track != null && !availableSource(track)) {
+@@ -2624,6 +2679,27 @@
+         if (track == null) return;
+         String source = Ui.cover(track);
++        if (!"local".equals(track.provider) && "loading".equals(playbackPhase) && track.playable) {
++            artRecovery = new ArtworkRecovery(source, "omsp".equals(track.provider));
++        }
+         if (!source.isEmpty()) { loadArtwork(track, source, ticket); return; }
+-        if ("local".equals(track.provider) || !availableSource(track) || !"loading".equals(playbackPhase)) return;
++        recoverArtwork(track, ticket);
++    }
++
++    private boolean currentArt(Entry track, String source, int ticket) {
++        return ticket == artRevision && currentTrack() == track && availableSource(track)
++            && source.equals(Ui.cover(track)) && !artWorker.isShutdown();
++    }
++
++    private boolean hasMainImage(String source) {
++        return artFrames != null || (playerArtwork != null && playerArtwork.hasFullImage(source));
++    }
++
++    private void recoverArtwork(Entry track, int ticket) {
++        if (artRecovery == null || !currentArt(track, artRecovery.initial, ticket)) return;
++        String next = artRecovery.take(hasMainImage(artRecovery.initial));
++        if (next != null) {
++            if (!next.isEmpty()) tryReplacement(track, next, ticket);
++            return;
++        }
+         StreamRequest request = streamRequest(track);
+         pool.execute(() -> {
+@@ -2636,11 +2712,20 @@
+                 } else found = new NetEaseClient(request.credential).artwork(request.id);
+                 if (found == null || found.isEmpty()) return;
+-                main.post(() -> {
+-                    if (ticket != artRevision || currentTrack() != track || !availableSource(track)) return;
+-                    track.cover = found;
+-                    loadArtwork(track, Ui.cover(track), ticket);
+-                    if (!draggingProgress) render(); else artworkRenderPending = true;
+-                });
++                main.post(() -> tryReplacement(track, found, ticket));
+             } catch (Exception unavailable) { /* artwork is optional; do not affect playback */ }
++        });
++    }
++
++    private void tryReplacement(Entry track, String found, int ticket) {
++        if (artRecovery == null || !currentArt(track, artRecovery.initial, ticket) || hasMainImage(artRecovery.initial)) return;
++        String source = CoverSource.remote(found);
++        if (source.isEmpty() || source.equals(artRecovery.initial)) return;
++        // Never replace a usable cover with an untested alternate. Recheck after BOTH network hops.
++        String original = artRecovery.initial;
++        Ui.requestCover(source, 480, image -> {
++            if (image == null || !currentArt(track, original, ticket) || hasMainImage(original)) return;
++            track.cover = source;
++            if (!draggingProgress) render(); else artworkRenderPending = true;
++            acceptArtwork(track, source, ticket, image);
+         });
+     }
+@@ -2649,21 +2734,26 @@
+         if (source.isEmpty()) return;
+         Ui.requestCover(source, 480, image -> {
+-            if (ticket != artRevision || currentTrack() != track || image == null || artWorker.isShutdown()) return;
+-            final int blur = artBlur;
+-            artWorker.execute(() -> {
+-                final PlayerBackdrop.Frames frames;
+-                try { frames = new PlayerBackdrop.Frames(image, blur); }
+-                catch (RuntimeException | OutOfMemoryError noImage) { return; }
+-                main.post(() -> {
+-                    if (ticket != artRevision || currentTrack() != track || !source.equals(Ui.cover(track))) return;
+-                    artFrames = frames;
+-                    publishMetadata(); publishWidget();
+-                    if (draggingProgress && matchCover) artworkRenderPending = true;
+-                    if (matchCover && frames.sample != 0 && !draggingProgress && !presentation.settings) render();
+-                    else {
+-                        boolean stage = "stage".equals(currentScreen);
+-                        backdrop.display(colors, presentation.playerExpanded, stage, stage ? frames.stage : frames.backdrop, artOpacity, reduceMotion);
+-                    }
+-                });
++            if (!currentArt(track, source, ticket)) return;
++            if (image != null) acceptArtwork(track, source, ticket, image);
++            else if (artRecovery != null) { artRecovery.failed(); recoverArtwork(track, ticket); }
++        });
++    }
++
++    private void acceptArtwork(Entry track, String source, int ticket, android.graphics.Bitmap image) {
++        if (playerArtwork != null && playerArtwork.getParent() != null) playerArtwork.preview(source, image);
++        showMini(source, image);
++        final int blur = artBlur;
++        artWorker.execute(() -> {
++            final PlayerBackdrop.Frames frames;
++            try { frames = new PlayerBackdrop.Frames(source, image, blur); }
++            catch (RuntimeException | OutOfMemoryError noImage) { return; }
++            main.post(() -> {
++                if (!currentArt(track, source, ticket)) return;
++                artFrames = frames;
++                publishMetadata(); publishWidget();
++                if (draggingProgress && matchCover) artworkRenderPending = true;
++                int tint = matchCover ? PlayerVisuals.tone(frames.sample, colors.dark) : 0;
++                if (tint != 0 && tint != colors.accent && !draggingProgress && !presentation.settings) render();
++                else paintBackdrop();
+             });
+         });
+@@ -2754,4 +2844,5 @@
+         bitrate = 0;
+         selectArtwork(track); updateMediaState(false);
++        final int artworkTicket = artRevision;
+         final StreamRequest request = streamRequest(track);
+         if (!track.playable) { failPlayback(generation, request.label + "_UNAVAILABLE"); return; }
+@@ -2772,4 +2863,8 @@
+                     bitrate = result.bitrate;
+                     preparePlayer(track, result.url, request.label);
++                    if (artworkTicket == artRevision && artRecovery != null && "omsp".equals(request.provider)) {
++                        artRecovery.detail(result.artwork);
++                        recoverArtwork(track, artworkTicket);
++                    }
+                 });
+             } catch (Exception failure) {
+--- a/app/src/main/java/zone/yby/edgemusic/MotionRules.java
++++ b/app/src/main/java/zone/yby/edgemusic/MotionRules.java
+@@ -0,0 +1,41 @@
++package zone.yby.edgemusic;
++
++import java.util.Random;
++
++/** SparkUI 1.3.0 SparkTheme, TransitionSpec and BurstMotion. MIT, see assets/licenses/SparkUI.txt. */
++final class MotionRules {
++    static final int FAST = 150, NORMAL = 200, SLOW = 300, AXIS_DP = 30, BURST_MS = 760;
++    static final float SPLIT = .30f;
++    static final float X1 = .2f, Y1 = 0, X2 = 0, Y2 = 1;
++    private MotionRules() { }
++
++    // Transform runs for the whole duration, opacity gets its own easing within each interval.
++    static float segment(float time, boolean enter) {
++        return Math.min(1f, Math.max(0f, enter ? (time - SPLIT) / (1 - SPLIT) : time / SPLIT));
++    }
++
++    /** MusicPage uses spin=0 and particleSize=1; positions are relative to the burst radius. */
++    static final class Dot {
++        final double angle, start, end, delay, life, radius, phase;
++        double x, y, size, alpha;
++        Dot(Random r) {
++            angle = r.nextDouble() * Math.PI * 2;
++            start = .26 + r.nextDouble() * .26;
++            end = .75 + r.nextDouble() * .29;
++            delay = r.nextDouble() * .17;
++            life = .45 + r.nextDouble() * .38;
++            r.nextDouble(); // Spark's drift sample (unused with spin=0).
++            radius = .009 + Math.pow(r.nextDouble(), 2) * .017;
++            phase = r.nextDouble() * 2 * Math.PI;
++        }
++        boolean at(double time) {
++            double t = (time - delay) / life;
++            if (t <= 0 || t >= 1 || time >= 1) return false;
++            double distance = start + (end - start) * (1 - Math.pow(1 - t, 2.2));
++            x = Math.cos(angle) * distance; y = Math.sin(angle) * distance;
++            alpha = Math.min(1, t / .11) * Math.min(1, (1 - t) / .42) * (.73 + .24 * Math.sin(phase + t * 11));
++            size = radius * (1 - .32 * t);
++            return true;
++        }
++    }
++}
+--- a/app/src/main/java/zone/yby/edgemusic/OmspClient.java
++++ b/app/src/main/java/zone/yby/edgemusic/OmspClient.java
+@@ -159,8 +159,17 @@
+     }
+ 
+-    public JSONObject detail(String id, String uid, String br) throws Exception {
+-        JSONObject d = new JSONObject(request("/song/detail", fields("id", id, "uid", uid, "br", br), "GET"));
+-        JSONObject meta = d.optJSONObject("meta");
+-        return meta != null ? meta : d;
++    JSONObject detailRow(String id, String uid, String br) throws Exception {
++        return new JSONObject(request("/song/detail", fields("id", id, "uid", uid, "br", br), "GET"));
++    }
++
++    static String detailCover(JSONObject row, String id) {
++        JSONObject meta = row.optJSONObject("meta");
++        String outer = row.isNull("id") ? "" : row.optString("id", "").trim();
++        String inner = meta == null || meta.isNull("id") ? "" : meta.optString("id", "").trim();
++        if (id.isEmpty() || (!outer.isEmpty() && !outer.equals(id))) return "";
++        String cover = outer.equals(id) ? CoverSource.mapped(row, "songs") : "";
++        if (!cover.isEmpty()) return cover;
++        if (inner.isEmpty() ? !outer.equals(id) : !inner.equals(id)) return "";
++        return CoverSource.mapped(meta, "songs");
+     }
+ 
+@@ -168,5 +177,5 @@
+     public String artwork(String id, String uid) throws Exception {
+         JSONObject row = new JSONObject(request("/song/detail", fields("id", id, "uid", uid), "GET"));
+-        return id.equals(row.optString("id", "").trim()) ? CoverSource.mapped(row, "songs") : "";
++        return detailCover(row, id);
+     }
+ 
+--- a/app/src/main/java/zone/yby/edgemusic/PlayerArtwork.java
++++ b/app/src/main/java/zone/yby/edgemusic/PlayerArtwork.java
+@@ -34,7 +34,8 @@
+     }
+ 
+-    // Android adapter for SparkAnim's player/slow token; the HAR exposes no numeric token here.
+-    private static final long SLOW_MS = 320L;
++    // SparkUI 1.3.0 SparkMotion.easeStandard, used by both player/slow transitions.
+     private static final PathInterpolator SLOW = new PathInterpolator(.2f, 0f, 0f, 1f);
++    // Loading safeguards, not animation tokens. A stalled connection must not pin a previous song.
++    private static final long OLD_IMAGE_LIMIT_MS = 1000L, RETRY_DELAY_MS = 1000L;
+     private final ArtworkRules.Binding binding = new ArtworkRules.Binding();
+     private final Actions actions;
+@@ -45,10 +46,15 @@
+     private final float density;
+     private final Rect visibleRect = new Rect();
+-    private final ViewTreeObserver.OnScrollChangedListener scrollListener = this::syncMotor;
++    private final ViewTreeObserver.OnScrollChangedListener scrollListener = this::syncMotion;
++    private final ValueAnimator entrance = slowAnimator(), resize = slowAnimator();
++    private final Runnable retry = this::requestPicture;
++    private final Runnable expireOutgoing = this::finishEntrance;
+     private Palette palette;
++    private String source = "";
++    private Bitmap currentImage;
+     private CoreIconView fallback;
+     private int radiusDp, fallbackColor;
+     private boolean neighbors, record, paused, reduced, requestedRunning, attached;
+-    private boolean enterPending, scalePending;
++    private boolean enterPending, scalePending, retried;
+     private float angle;
+     private ValueAnimator motor;
+@@ -72,5 +78,5 @@
+         addView(sleeve);
+         outgoing = image(context);
+-        outgoing.setVisibility(GONE);
++        outgoing.setVisibility(INVISIBLE);
+         outgoing.setClipToOutline(true);
+         sleeve.addView(outgoing, new LayoutParams(-1, -1));
+@@ -81,5 +87,20 @@
+         label.addView(picture, new LayoutParams(-1, -1));
+         sleeve.addView(label, new LayoutParams(-1, -1, Gravity.CENTER));
++        entrance.addUpdateListener(a -> {
++            float t = a.getAnimatedFraction();
++            transform(label, t);
++            if (outgoing.getVisibility() == VISIBLE) {
++                if (t >= 1f) clearOutgoing(); else transform(outgoing, 1f - t);
++            }
++        });
++        resize.addUpdateListener(a -> applyScale(sleeve, (Float) a.getAnimatedValue()));
+         bind(palette, track, previous, next, neighbors, record, radius, paused, false);
++    }
++
++    private static ValueAnimator slowAnimator() {
++        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
++        animator.setDuration(ArtworkRules.SLOW_MS);
++        animator.setInterpolator(SLOW);
++        return animator;
+     }
+ 
+@@ -111,4 +132,5 @@
+             fallbackColor = colors.accent;
+             fallback = new CoreIconView(getContext(), "list-music", fallbackColor, 64);
++            fallback.setVisibility(currentImage == null ? VISIBLE : INVISIBLE);
+             label.addView(fallback, 0, new LayoutParams(dp(64), dp(64), Gravity.CENTER));
+         }
+@@ -118,29 +140,34 @@
+         outgoing.setBackground(Ui.round(colors.muted, radiusDp, getContext()));
+         boolean animate = motionEnabled();
+-        String source = Ui.cover(track);
++        source = Ui.cover(track);
++        boolean newSource = !binding.matches(source);
+         if (binding.bind(source, record)) {
++            removeCallbacks(retry);
++            retried = false;
+             stopMotor();
+-            angle = 0;
+-            label.setRotation(0);
++            if (newSource) angle = 0;
++            label.setRotation(record ? angle : 0);
++            // Only a visible square can become the outgoing layer. Never promote an
++            // intermediate, not-yet-drawn cover when multiple skips arrive together.
++            Bitmap old = newSource && !source.isEmpty() && !record && !oldDisc && animate && isShown()
++                    && label.getAlpha() >= .5f ? currentImage : null;
+             finishEntrance();
+-            enterPending = !record && animate;
+-            if (enterPending && !oldDisc && picture.getDrawable() != null) {
+-                outgoing.setImageDrawable(picture.getDrawable());
++            if (newSource) {
++                currentImage = null;
++                picture.setImageDrawable(null);
++                fallback.setVisibility(VISIBLE);
++            }
++            if (old != null) {
++                // ImageView may reuse its own BitmapDrawable. Do not share that drawable.
++                outgoing.setImageBitmap(old);
+                 outgoing.setVisibility(VISIBLE);
+-            }
+-            picture.setImageDrawable(null);
+-            if (!source.isEmpty()) {
+-                ArtworkRules.Binding slot = binding;
+-                long ticket = slot.ticket();
+-                WeakReference<ImageView> target = new WeakReference<>(picture);
+-                Ui.requestCover(source, ArtworkRules.COVER_PIXELS, bitmap -> {
+-                    ImageView active = target.get();
+-                    if (active != null && slot.current(ticket)) active.setImageBitmap(bitmap);
+-                });
+-            }
+-        }
+-        if (!animate) finishEntrance();
+-        if (first || pauseChanged || !animate) {
+-            sleeve.animate().cancel();
++                label.setAlpha(0f);
++                postDelayed(expireOutgoing, OLD_IMAGE_LIMIT_MS);
++            }
++            sleeve.requestLayout();
++        }
++        requestPicture();
++        if (first || pauseChanged) {
++            resize.cancel();
+             scalePending = !first && animate;
+             if (!scalePending) applyScale(sleeve, ArtworkRules.pausedScale(paused));
+@@ -148,5 +175,59 @@
+         sleeve.invalidate();
+         requestLayout();
+-        syncMotor();
++        syncMotion();
++    }
++
++    private void requestPicture() {
++        long ticket = binding.request();
++        if (ticket == 0) return;
++        removeCallbacks(retry);
++        WeakReference<PlayerArtwork> target = new WeakReference<>(this);
++        Ui.requestCover(source, ArtworkRules.COVER_PIXELS, bitmap -> {
++            PlayerArtwork active = target.get();
++            if (active != null) active.loaded(ticket, bitmap);
++        });
++    }
++
++    private void loaded(long ticket, Bitmap bitmap) {
++        boolean valid = bitmap != null && !bitmap.isRecycled();
++        if (!binding.complete(ticket, valid)) return;
++        if (valid) {
++            // A failed 800 request can itself resolve through a smaller cached thumbnail.
++            if (currentImage == null || bitmap.getWidth() >= currentImage.getWidth()) showPicture(bitmap);
++        } else {
++            if (currentImage == null) finishEntrance(); // failure must not leave the old song on screen
++            if (!retried && attached && isShown()) {
++                retried = true;
++                postDelayed(retry, RETRY_DELAY_MS);
++            }
++        }
++    }
++
++    /** A preview or the previous track's outgoing layer never counts as a full image. */
++    public boolean hasFullImage(String source) {
++        return binding.hasFullImage(source) && currentImage != null && !currentImage.isRecycled();
++    }
++
++    /** Optional main-thread backdrop image. A matching 800px result always wins. */
++    public void preview(String source, Bitmap bitmap) {
++        if (bitmap == null || bitmap.isRecycled() || !binding.matches(source) || source.isEmpty()) return;
++        if (!binding.allowsPreview(source) && currentImage != null && currentImage.getWidth() >= 480) return;
++        if (currentImage == null || Math.min(bitmap.getWidth(), bitmap.getHeight()) >
++                Math.min(currentImage.getWidth(), currentImage.getHeight())) showPicture(bitmap);
++    }
++
++    private void showPicture(Bitmap bitmap) {
++        boolean first = currentImage == null;
++        currentImage = bitmap;
++        picture.setImageBitmap(bitmap);
++        fallback.setVisibility(INVISIBLE);
++        // A higher-resolution replacement changes pixels only, never the animation phase.
++        if (!first) return;
++        removeCallbacks(expireOutgoing);
++        if (!record && motionEnabled()) {
++            enterPending = true;
++            transform(label, 0);
++        } else finishEntrance();
++        syncMotion();
+     }
+ 
+@@ -159,37 +240,34 @@
+     }
+ 
++    private void transform(View layer, float visibility) {
++        layer.setAlpha(visibility);
++        applyScale(layer, 1f - (1f - ArtworkRules.ENTER_SCALE) * (1f - visibility));
++        layer.setTranslationY(density * ArtworkRules.ENTER_Y_DP * (1f - visibility));
++    }
++
+     private void finishEntrance() {
++        removeCallbacks(expireOutgoing);
+         enterPending = false;
+-        label.animate().cancel();
+-        label.setAlpha(1f); applyScale(label, 1f); label.setTranslationY(0);
+-        outgoing.animate().cancel();
++        entrance.cancel();
++        transform(label, 1f);
+         clearOutgoing();
+     }
+ 
+     private void clearOutgoing() {
+-        outgoing.setAlpha(1f);
+-        outgoing.setVisibility(GONE);
++        outgoing.setVisibility(INVISIBLE);
++        transform(outgoing, 1f);
+         outgoing.setImageDrawable(null);
+     }
+ 
+     private void runTransitions() {
+-        if (!attached) return;
+         if (scalePending) {
+             scalePending = false;
+-            float scale = ArtworkRules.pausedScale(paused);
+-            sleeve.animate().scaleX(scale).scaleY(scale).setDuration(SLOW_MS).setInterpolator(SLOW).start();
+-        }
++            resize.setFloatValues(sleeve.getScaleX(), ArtworkRules.pausedScale(paused));
++            resize.start();
++        } else if (resize.isStarted() && resize.isPaused()) resize.resume();
+         if (enterPending) {
+             enterPending = false;
+-            applyScale(label, ArtworkRules.ENTER_SCALE);
+-            label.setTranslationY(dp(ArtworkRules.ENTER_Y_DP));
+-            label.setAlpha(0f);
+-            label.animate().scaleX(1f).scaleY(1f).alpha(1f).translationY(0)
+-                    .setDuration(SLOW_MS).setInterpolator(SLOW).start();
+-            if (outgoing.getVisibility() == VISIBLE) {
+-                outgoing.animate().alpha(0f).setDuration(SLOW_MS).setInterpolator(SLOW)
+-                        .withEndAction(this::clearOutgoing).start();
+-            }
+-        }
++            entrance.start();
++        } else if (entrance.isStarted() && entrance.isPaused()) entrance.resume();
+     }
+ 
+@@ -197,11 +275,5 @@
+         int w = MeasureSpec.getSize(widthSpec), h = MeasureSpec.getSize(heightSpec);
+         setMeasuredDimension(w, h);
+-        int side = Math.max(1, dp(ArtworkRules.artSize(w / density, h / density, neighbors)));
+-        int labelSize = record ? Math.max(1, Math.round(ArtworkRules.rotatingImageSize(side))) : side;
+-        LayoutParams lp = (LayoutParams) label.getLayoutParams();
+-        if (lp.width != labelSize || lp.height != labelSize) {
+-            lp.width = lp.height = labelSize;
+-            sleeve.forceLayout(); // Disc/square can change while the outer measure specs stay identical.
+-        }
++        int side = ArtworkRules.artPixels(w, h, density, neighbors);
+         sleeve.measure(exact(side), exact(side));
+         int width = exact(dp(ArtworkRules.NEIGHBOR_WIDTH_DP));
+@@ -222,11 +294,12 @@
+         previousButton.position(show, inset, h);
+         nextButton.position(show, w - inset - nextButton.getMeasuredWidth(), h);
+-        runTransitions();
+-        syncMotor();
++        syncMotion();
+     }
+ 
+     private final class Neighbor extends FrameLayout {
+         private final ImageView thumb;
+-        private String source = "", loaded = "";
++        private final ArtworkRules.Binding thumbnail = new ArtworkRules.Binding();
++        private String source = "";
++        private boolean rebound;
+         Neighbor(int delta) {
+             super(PlayerArtwork.this.getContext());
+@@ -241,4 +314,5 @@
+         void bind(Entry item) {
+             source = Ui.cover(item);
++            rebound = true;
+             setEnabled(item != null); setFocusable(item != null); setClickable(item != null);
+             setContentDescription(item == null ? "" : item.title);
+@@ -250,8 +324,16 @@
+             setVisibility(visible ? VISIBLE : INVISIBLE);
+             String wanted = visible ? source : "";
+-            if (!wanted.equals(loaded)) {
+-                loaded = wanted;
+-                Ui.loadCover(wanted, ArtworkRules.THUMB_PIXELS, thumb);
+-            }
++            boolean changed = thumbnail.bind(wanted, false);
++            if (changed) thumb.setImageDrawable(null);
++            if (!changed && !rebound) return;
++            rebound = false;
++            long ticket = thumbnail.request();
++            if (ticket == 0) return;
++            WeakReference<ImageView> target = new WeakReference<>(thumb);
++            ArtworkRules.Binding slot = thumbnail;
++            Ui.requestCover(wanted, ArtworkRules.THUMB_PIXELS, bitmap -> {
++                ImageView active = target.get();
++                if (active != null && slot.complete(ticket, bitmap != null) && bitmap != null) active.setImageBitmap(bitmap);
++            });
+         }
+     }
+@@ -314,5 +396,5 @@
+     }
+ 
+-    public void setRunning(boolean enabled) { requestedRunning = enabled; syncMotor(); }
++    public void setRunning(boolean enabled) { requestedRunning = enabled; syncMotion(); }
+     public float angle() { return angle; }
+     public void setAngle(float degrees) {
+@@ -320,5 +402,5 @@
+         angle = ArtworkRules.normalizeAngle(degrees);
+         label.setRotation(record ? angle : 0);
+-        syncMotor();
++        syncMotion();
+     }
+ 
+@@ -327,12 +409,28 @@
+     }
+ 
+-    private void syncMotor() {
++    private void syncMotion() {
++        View viewport = record ? label : sleeve;
+         boolean visible = attached && isShown() && getWindowVisibility() == VISIBLE
+-                && label.getGlobalVisibleRect(visibleRect);
+-        if (!ArtworkRules.spin(record, requestedRunning, paused, visible, !motionEnabled())) {
+-            stopMotor();
++                && viewport.getWidth() > 0 && viewport.getGlobalVisibleRect(visibleRect);
++        boolean enabled = motionEnabled();
++        if (!enabled) {
++            finishEntrance();
++            resize.cancel();
++            scalePending = false;
++            applyScale(sleeve, ArtworkRules.pausedScale(paused));
++        } else if (visible) {
++            runTransitions();
++        } else {
++            entrance.pause();
++            resize.pause();
++        }
++        if (!ArtworkRules.spin(record, requestedRunning, paused, visible, !enabled)) {
++            if (motor != null) motor.pause();
+             return;
+         }
+-        if (motor != null) return;
++        if (motor != null && motor.isStarted()) {
++            if (motor.isPaused()) motor.resume();
++            return;
++        }
+         motor = ValueAnimator.ofFloat(angle, angle + 360f);
+         motor.setDuration(ArtworkRules.ROTATION_PERIOD_MS);
+@@ -350,19 +448,24 @@
+         attached = true;
+         getViewTreeObserver().addOnScrollChangedListener(scrollListener);
+-        syncMotor();
++        requestPicture();
++        syncMotion();
+     }
+     @Override protected void onDetachedFromWindow() {
+         attached = false;
+         getViewTreeObserver().removeOnScrollChangedListener(scrollListener);
+-        stopMotor();
++        removeCallbacks(retry);
++        // Remove posted callbacks while this View still owns the old window's Handler.
++        // A real transition, unlike a waiting placeholder, will resume on reattachment.
++        if (currentImage == null) finishEntrance();
++        syncMotion();
+         super.onDetachedFromWindow();
+     }
+     @Override protected void onVisibilityChanged(View v, int visibility) {
+         super.onVisibilityChanged(v, visibility);
+-        if (attached) syncMotor();
++        if (attached) syncMotion();
+     }
+     @Override protected void onWindowVisibilityChanged(int visibility) {
+         super.onWindowVisibilityChanged(visibility);
+-        if (attached) syncMotor();
++        if (attached) syncMotion();
+     }
+ 
+@@ -375,7 +478,29 @@
+         private Bitmap shadow;
+         private int shadowRadius = -1, shadowSide;
+-        Sleeve(Context context) { super(context); setWillNotDraw(false); }
++        Sleeve(Context context) {
++            super(context);
++            setWillNotDraw(false);
++            setClipChildren(false); // Each layer clips its own corners, including during slideY.
++        }
++
++        @Override protected void onMeasure(int widthSpec, int heightSpec) {
++            int side = MeasureSpec.getSize(widthSpec);
++            setMeasuredDimension(side, side);
++            // Keep both layers measured even when no outgoing picture is currently visible.
++            // Switching record style must not rely on changing a cached LayoutParams in place.
++            int size = exact(ArtworkRules.labelPixels(side, record));
++            label.measure(size, size);
++            outgoing.measure(exact(side), exact(side));
++        }
++
++        @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
++            int side = right - left, inner = label.getMeasuredWidth();
++            int inset = (side - inner) / 2;
++            outgoing.layout(0, 0, side, side);
++            label.layout(inset, inset, inset + inner, inset + inner);
++        }
+ 
+         void prepareShadow() {
++            if (getWidth() == 0) return;
+             int logical = Math.max(1, Math.round(getWidth() / density));
+             int corner = record ? -1 : radiusDp;
+@@ -383,5 +508,6 @@
+                 shadowRadius = corner;
+                 shadowSide = logical;
+-                shadow = makeShadow(logical, record ? logical / 2f : radiusDp);
++                shadow = makeShadow(logical, record ? logical / 2f : Math.min(logical / 2f, radiusDp));
++                invalidate();
+             }
+         }
+--- a/app/src/main/java/zone/yby/edgemusic/PlayerBackdrop.java
++++ b/app/src/main/java/zone/yby/edgemusic/PlayerBackdrop.java
+@@ -2,4 +2,5 @@
+ 
+ import android.content.Context;
++import android.animation.ValueAnimator;
+ import android.graphics.Bitmap;
+ import android.graphics.Canvas;
+@@ -14,23 +15,67 @@
+     private final Paint shade = new Paint(), paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+     private final RectF destination = new RectF();
+-    private int accent, canvas, opacity;
+-    private boolean stage;
+-    private Bitmap picture;
++    private int accent, canvas, opacity, base, targetBase;
++    private boolean stage, expanded, previousStage;
++    private Bitmap picture, previous;
++    private float previousAlpha, mix = 1, gradientAlpha, startGradient;
++    private ValueAnimator fade, color;
+     PlayerBackdrop(Context context) {
+         super(context); setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+     }
+-    void display(Palette colors, boolean expanded, boolean stage, Bitmap image, int opacity, boolean reduced) {
+-        boolean enter = getVisibility() != VISIBLE || picture != image || this.stage != stage;
++    void display(Palette colors, boolean expanded, boolean stage, boolean immersive, Bitmap image, int opacity, boolean reduced) {
++        int background = immersive ? 0xff050506 : colors.canvas;
++        if (base == 0 || reduced || targetBase != background) {
++            if (color != null) color.cancel();
++            targetBase = background;
++            if (reduced || base == 0 || base == background) base = targetBase;
++            else {
++                color = ValueAnimator.ofArgb(base, targetBase);
++                color.setInterpolator(PlayerMotion.EASE); color.setDuration(MotionRules.NORMAL);
++                color.addUpdateListener(v -> { base = (int)v.getAnimatedValue(); invalidate(); });
++                color.start();
++            }
++        }
++        if (!expanded && !stage) image = null;
++        int desired = stage ? 28 : opacity;
++        boolean change = this.expanded != expanded || picture != image || this.stage != stage || this.opacity != desired;
+         if (accent != colors.accent || canvas != colors.canvas) {
+             accent = colors.accent; canvas = colors.canvas; gradient(getHeight());
+         }
+-        this.stage = stage; picture = image; this.opacity = stage ? 28 : opacity;
+-        boolean show = expanded || stage;
+-        setVisibility(show ? VISIBLE : GONE);
+-        if (!show || reduced || enter) {
+-            animate().cancel(); setAlpha(1);
+-            if (show && !reduced && enter) { setAlpha(0); animate().alpha(1).setDuration(360).start(); }
++        if (!change && !reduced) { invalidate(); return; }
++        if (fade != null) fade.cancel();
++        // Keep at most one outgoing blurred layer. A selection clears the session immediately,
++        // but a new image arriving during its fade must not flash the bare canvas in between.
++        float visible = picture == null ? 0 : this.opacity * mix;
++        previousAlpha *= 1 - mix;
++        if (visible >= previousAlpha) { previous = picture; previousStage = this.stage; previousAlpha = visible; }
++        startGradient = gradientAlpha;
++        this.stage = stage; this.expanded = expanded; picture = image; this.opacity = desired;
++        if (reduced || !isAttachedToWindow()) { settle(); return; }
++        mix = 0;
++        fade = ValueAnimator.ofFloat(0, 1);
++        fade.setDuration(stage ? MotionRules.NORMAL : expanded ? MotionRules.SLOW : MotionRules.FAST);
++        fade.setInterpolator(PlayerMotion.EASE);
++        fade.addUpdateListener(a -> {
++            mix = a.getAnimatedFraction();
++            gradientAlpha = startGradient + ((this.expanded ? 1 : 0) - startGradient) * mix;
++            if (mix >= 1) { previous = null; previousAlpha = 0; }
++            invalidate();
++        });
++        fade.start();
++    }
++    void settle() {
++        if (fade != null) { fade.cancel(); fade = null; }
++        if (color != null) { color.cancel(); color = null; }
++        base = targetBase; previous = null; previousAlpha = 0;
++        gradientAlpha = expanded ? 1 : 0; mix = 1; invalidate();
++    }
++    @Override protected void onDetachedFromWindow() { settle(); super.onDetachedFromWindow(); }
++    @Override protected void onDraw(Canvas c) {
++        c.drawColor(base);
++        if (gradientAlpha > 0) {
++            shade.setAlpha(Math.round(36 * gradientAlpha)); c.drawRect(0, 0, getWidth(), getHeight(), shade);
+         }
+-        invalidate();
++        drawLayer(c, previous, previousStage, previousAlpha * (1 - mix));
++        drawLayer(c, picture, stage, opacity * mix);
+     }
+     private void gradient(int h) {
+@@ -39,7 +84,6 @@
+     }
+     @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) { gradient(h); }
+-    @Override protected void onDraw(Canvas c) {
+-        if (!stage) c.drawRect(0, 0, getWidth(), getHeight(), shade);
+-        if (picture == null || opacity == 0) return;
++    private void drawLayer(Canvas c, Bitmap picture, boolean stage, float opacity) {
++        if (picture == null || opacity <= 0) return;
+         float side = Math.max(getWidth(), getHeight()) * (stage ? 1.2f : 1.16f);
+         float x = (getWidth() - side) / 2, y = (getHeight() - side) / 2;
+@@ -49,7 +93,9 @@
+     }
+     static final class Frames {
+-        final Bitmap session, backdrop, stage;
++        final Bitmap preview, session, backdrop, stage;
++        final String source;
+         final int sample;
+-        Frames(Bitmap bitmap, int blur) {
++        Frames(String source, Bitmap bitmap, int blur) {
++            this.source = source; preview = bitmap;
+             int size = Math.min(bitmap.getWidth(), bitmap.getHeight());
+             Bitmap square = Bitmap.createBitmap(bitmap, (bitmap.getWidth() - size) / 2, (bitmap.getHeight() - size) / 2, size, size);
+--- a/app/src/main/java/zone/yby/edgemusic/PlayerMotion.java
++++ b/app/src/main/java/zone/yby/edgemusic/PlayerMotion.java
+@@ -12,15 +12,66 @@
+ /** MusicPage shared-axis order. Never retain old interactive views, settings or sign-in surfaces. */
+ final class PlayerMotion {
+-    private final PathInterpolator ease = new PathInterpolator(.2f, 0, 0, 1);
++    static final PathInterpolator EASE = new PathInterpolator(MotionRules.X1, MotionRules.Y1, MotionRules.X2, MotionRules.Y2);
+     private View snapshot;
++    private ViewGroup overlayHost;
++    private ValueAnimator axis;
++    private ValueAnimator chrome;
+     private int direction;
++    private float scaleFrom = 1, rise;
++    private boolean showingLayer;
++
++    private void clearSnapshot() {
++        if (snapshot != null) {
++            overlayHost.getOverlay().remove(snapshot); snapshot.setBackground(null);
++            snapshot = null; overlayHost = null;
++        }
++    }
++    void stop(ViewGroup pane) {
++        if (chrome != null) chrome.cancel();
++        if (axis != null) { axis.cancel(); axis = null; }
++        clearSnapshot();
++        pane.animate().cancel(); pane.setAlpha(1); pane.setTranslationX(0); pane.setTranslationY(0);
++        pane.setScaleX(1); pane.setScaleY(1); pane.setClipBounds(null);
++        direction = 0; showingLayer = false;
++    }
++    // PageMotion's asymmetric leave for the two bottom bars. Only these non-editable
++    // controls are recorded; the underlying pane can immediately use its new dimensions.
++    void leaveBars(ViewGroup root, View mini, View tabs) {
++        if ((mini == null && tabs == null) || root.getWidth() == 0) return;
++        int top = Math.min(mini == null ? root.getHeight() : mini.getTop(), tabs == null ? root.getHeight() : tabs.getTop());
++        int h = root.getHeight() - top;
++        if (h <= 0 || top < 0) return;
++        BitmapDrawable bars;
++        try {
++            float ratio = Math.min(1f, 880f / Math.max(root.getWidth(), h));
++            Bitmap b = Bitmap.createBitmap(Math.max(1, Math.round(root.getWidth()*ratio)), Math.max(1, Math.round(h*ratio)), Bitmap.Config.ARGB_8888);
++            Canvas c = new Canvas(b); c.scale(ratio, ratio);
++            for (View v : new View[]{mini, tabs}) if (v != null && v.isShown()) {
++                c.save(); c.translate(v.getLeft(), v.getTop() - top); v.draw(c); c.restore();
++            }
++            bars = new BitmapDrawable(root.getResources(), b);
++        } catch (RuntimeException | OutOfMemoryError unavailable) { return; }
++        bars.setBounds(0, top, root.getWidth(), root.getHeight());
++        root.getOverlay().add(bars);
++        chrome = ValueAnimator.ofInt(255, 0);
++        chrome.setDuration(MotionRules.FAST); chrome.setInterpolator(EASE);
++        chrome.addUpdateListener(a -> bars.setAlpha((int)a.getAnimatedValue()));
++        chrome.addListener(new android.animation.AnimatorListenerAdapter() {
++            @Override public void onAnimationEnd(android.animation.Animator a) { root.getOverlay().remove(bars); chrome = null; }
++        });
++        chrome.start();
++    }
+     void before(ViewGroup pane, ShellPresentation old, ShellPresentation next, boolean reduced) {
+-        direction = PlayerVisuals.direction(old == null ? null : old.pane, next.pane, reduced);
+-        if (direction == 0 && !reduced && old != null && old.pane.equals(next.pane)) return;
+-        pane.animate().cancel(); pane.setAlpha(1); pane.setTranslationX(0);
+-        if (snapshot != null) {
+-            ((ViewGroup)pane.getParent()).getOverlay().remove(snapshot);
+-            snapshot.animate().cancel(); snapshot = null;
++        direction = 0; showingLayer = false;
++        if (!reduced && old != null && old.pane.equals(next.pane)) return;
++        stop(pane);
++        if (reduced || old == null || !pane.isShown()) return;
++        if (next.isImmersive || (next.settings && !old.settings)) {
++            showingLayer = true;
++            scaleFrom = next.settings ? .995f : "stage".equals(next.pane) ? .98f : .99f;
++            rise = next.settings ? 12 : 0;
++            return;
+         }
++        direction = PlayerVisuals.direction(old.pane, next.pane, false);
+         int w = pane.getWidth(), h = pane.getHeight();
+         if (direction == 0 || w <= 0 || h <= 0 || !pane.isShown()) { direction = 0; return; }
+@@ -30,43 +81,72 @@
+             Bitmap image = Bitmap.createBitmap(Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)), Bitmap.Config.ARGB_8888);
+             Canvas c = new Canvas(image); c.scale(scale, scale); pane.draw(c);
+-            snapshot = new View(pane.getContext()); snapshot.layout(0, 0, w, h);
++            overlayHost = (ViewGroup)pane.getParent();
++            snapshot = new View(pane.getContext()); snapshot.layout(pane.getLeft(), pane.getTop(), pane.getRight(), pane.getBottom());
+             snapshot.setBackground(new BitmapDrawable(pane.getResources(), image));
+         } catch (RuntimeException | OutOfMemoryError unsupported) { snapshot = null; }
+     }
+     void after(ViewGroup pane) {
++        if (showingLayer) { enter(pane, rise, scaleFrom); return; }
+         if (direction == 0) return;
+-        int shift = Ui.dp(pane.getContext(), 24) * direction;
+-        if (snapshot != null && pane.getParent() instanceof ViewGroup) {
+-            ViewGroup parent = (ViewGroup)pane.getParent();
+-            View old = snapshot;
+-            old.offsetLeftAndRight(pane.getLeft()); old.offsetTopAndBottom(pane.getTop());
+-            parent.getOverlay().add(old);
+-            old.animate().alpha(0).translationX(-shift * .65f).setDuration(130).setInterpolator(ease)
+-                .withEndAction(() -> { parent.getOverlay().remove(old); if (snapshot == old) snapshot = null; }).start();
+-        }
++        int shift = Ui.dp(pane.getContext(), MotionRules.AXIS_DP) * direction;
++        boolean fading = snapshot != null && overlayHost != null;
++        if (fading) overlayHost.getOverlay().add(snapshot);
+         pane.setTranslationX(shift); pane.setAlpha(0);
+-        pane.animate().translationX(0).alpha(1).setInterpolator(ease).setDuration(250).start();
++        axis = ValueAnimator.ofFloat(0, 1);
++        axis.setInterpolator(new android.view.animation.LinearInterpolator());
++        axis.setDuration(MotionRules.NORMAL);
++        android.graphics.Rect clip = new android.graphics.Rect();
++        axis.addUpdateListener(a -> {
++            float t = a.getAnimatedFraction(), travel = EASE.getInterpolation(t);
++            slide(pane, shift * (1 - travel), clip);
++            pane.setAlpha(EASE.getInterpolation(fading ? MotionRules.segment(t, true) : t));
++            if (snapshot != null) {
++                slide(snapshot, -shift * travel, clip);
++                snapshot.setAlpha(1 - EASE.getInterpolation(MotionRules.segment(t, false)));
++            }
++        });
++        axis.addListener(new android.animation.AnimatorListenerAdapter() {
++            @Override public void onAnimationEnd(android.animation.Animator a) {
++                if (a != axis) return;
++                clearSnapshot(); pane.setAlpha(1); pane.setTranslationX(0); pane.setClipBounds(null); axis = null;
++            }
++        });
++        axis.start();
++    }
++    private static void slide(View target, float dx, android.graphics.Rect clip) {
++        target.setTranslationX(dx);
++        int x = Math.round(dx);
++        clip.set(Math.max(0, -x), 0, Math.max(0, target.getWidth() - Math.max(x, 0)), target.getHeight());
++        target.setClipBounds(clip);
+     }
+     static void enter(View view, float riseDp, float scale) {
++        view.animate().cancel();
+         view.setAlpha(0); view.setTranslationY(Ui.dp(view.getContext(), riseDp));
+         view.setScaleX(scale); view.setScaleY(scale);
+-        view.animate().translationY(0).scaleX(1).scaleY(1).alpha(1).setDuration(240).start();
++        view.animate().translationY(0).scaleX(1).scaleY(1).alpha(1).setInterpolator(EASE).setDuration(MotionRules.NORMAL).start();
+     }
+-    static void burst(ViewGroup root, View heart, int color, int count) {
++    static void burst(ViewGroup root, View heart, int color, int count, int sizeDp) {
+         int[] a = new int[2], b = new int[2]; heart.getLocationInWindow(a); root.getLocationInWindow(b);
+         int x = a[0] - b[0] + heart.getWidth()/2, y = a[1] - b[1] + heart.getHeight()/2;
+-        int d = Ui.dp(root.getContext(), 104);
++        int d = Ui.dp(root.getContext(), sizeDp);
+         ValueAnimator animator = ValueAnimator.ofFloat(0, 1);
++        animator.setInterpolator(new android.view.animation.LinearInterpolator());
++        MotionRules.Dot[] dots = new MotionRules.Dot[Math.max(0, Math.min(count, 240))];
++        java.util.Random rng = new java.util.Random();
++        for (int i = 0; i < dots.length; i++) dots[i] = new MotionRules.Dot(rng);
+         View particles = new View(root.getContext()) {
+             final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
++            final android.graphics.Path mask = new android.graphics.Path();
+             @Override protected void onDraw(Canvas canvas) {
+                 float t = animator.getAnimatedFraction();
+-                paint.setColor(color); paint.setAlpha((int)(255 * (1-t)));
+-                for (int i = 0; i < count; i++) {
+-                    double angle = i * 2.399963;
+-                    double r = d * (.13 + (.20 + (i % 9) * .019) * (1 - (1-t)*(1-t)));
+-                    canvas.drawCircle((float)(d/2f + Math.cos(angle)*r), (float)(d/2f + Math.sin(angle)*r),
+-                        d * (.009f + i%3 * .004f) * (1 - t*.45f), paint);
++                float r = d * .5f;
++                if (mask.isEmpty()) mask.addCircle(r, r, r, android.graphics.Path.Direction.CW);
++                canvas.save(); canvas.clipPath(mask); paint.setColor(color);
++                for (MotionRules.Dot dot : dots) if (dot.at(t)) {
++                    float px = (float)(r + dot.x*r), py = (float)(r + dot.y*r), radius = (float)(dot.size*r);
++                    paint.setAlpha((int)(255 * dot.alpha * .18)); canvas.drawCircle(px, py, radius * 2.1f, paint);
++                    paint.setAlpha((int)(255 * dot.alpha)); canvas.drawCircle(px, py, radius, paint);
+                 }
++                canvas.restore();
+             }
+         };
+@@ -77,5 +157,5 @@
+             @Override public void onAnimationEnd(android.animation.Animator a1) { root.getOverlay().remove(particles); }
+         });
+-        animator.setDuration(760); animator.start();
++        animator.setDuration(MotionRules.BURST_MS); animator.start();
+     }
+ }
+--- a/app/src/main/java/zone/yby/edgemusic/SplitHandleView.java
++++ b/app/src/main/java/zone/yby/edgemusic/SplitHandleView.java
+@@ -20,4 +20,7 @@
+     private float downX;
+     private boolean dragging;
++    private boolean reduced;
++    private float expansion;
++    private android.animation.ValueAnimator resize;
+     private int muted;
+     private int accent;
+@@ -31,16 +34,28 @@
+     }
+ 
+-    void setColors(int muted, int accent) {
++    void setColors(int muted, int accent, boolean reduced) {
+         this.muted = muted;
+         this.accent = accent;
++        this.reduced = reduced;
++        if (reduced) { if (resize != null) resize.cancel(); expansion = dragging ? 1 : 0; }
+         invalidate();
++    }
++
++    private void drag(boolean value) {
++        dragging = value;
++        if (resize != null) resize.cancel();
++        if (reduced) { expansion = dragging ? 1 : 0; invalidate(); return; }
++        resize = android.animation.ValueAnimator.ofFloat(expansion, dragging ? 1 : 0);
++        resize.setDuration(MotionRules.FAST); resize.setInterpolator(PlayerMotion.EASE);
++        resize.addUpdateListener(a -> { expansion = (float)a.getAnimatedValue(); invalidate(); });
++        resize.start();
+     }
+ 
+     @Override protected void onDraw(Canvas canvas) {
+         super.onDraw(canvas);
+-        float width = Ui.dp(getContext(), dragging ? 6 : 4);
+-        float height = Ui.dp(getContext(), dragging ? 90 : 56);
+-        paint.setColor(dragging ? accent : muted);
+-        paint.setAlpha(dragging ? 255 : Math.round(255 * 0.38f));
++        float width = Ui.dp(getContext(), 4 + 2 * expansion);
++        float height = Ui.dp(getContext(), 56 + 34 * expansion);
++        paint.setColor(PlayerVisuals.blend(muted, accent, expansion));
++        paint.setAlpha(Math.round(255 * (.38f + .62f * expansion)));
+         canvas.drawRoundRect((getWidth() - width) / 2, (getHeight() - height) / 2,
+             (getWidth() + width) / 2, (getHeight() + height) / 2,
+@@ -56,5 +71,5 @@
+                 float delta = event.getRawX() - downX;
+                 if (!dragging && Math.abs(delta) >= Ui.dp(getContext(), 4)) {
+-                    dragging = true;
++                    drag(true);
+                     getParent().requestDisallowInterceptTouchEvent(true);
+                     actions.start();
+@@ -67,5 +82,5 @@
+                 boolean cancelled = event.getActionMasked() == MotionEvent.ACTION_CANCEL;
+                 if (dragging) {
+-                    dragging = false;
++                    drag(false);
+                     actions.finish(cancelled);
+                     getParent().requestDisallowInterceptTouchEvent(false);
+--- a/app/src/main/java/zone/yby/edgemusic/StagePane.java
++++ b/app/src/main/java/zone/yby/edgemusic/StagePane.java
+@@ -7,5 +7,5 @@
+ import android.view.Gravity;
+ import android.view.View;
+-import android.view.animation.DecelerateInterpolator;
++import android.view.animation.PathInterpolator;
+ import android.widget.FrameLayout;
+ import android.widget.LinearLayout;
+@@ -24,4 +24,6 @@
+     private String songTitle = "";
+     private long cue = -1;
++    private float cueOpacity;
++    private boolean barsVisible = true;
+     private final Runnable hide = () -> controls(false);
+     private final Runnable dim = () -> opacity(true);
+@@ -72,4 +74,5 @@
+         ((TextView)top.getChildAt(1)).setText(clock ? "" : songTitle);
+         bottom.removeAllViews(); middle.removeAllViews(); line = detail = null;
++        cueOpacity = 0;
+         boolean compact = height < (clock ? 460 : 480);
+         int gap = dp(compact ? 6 : clock ? 14 : 16);
+@@ -117,5 +120,11 @@
+         if (!value.contentEquals(line.getText())) line.setText(value);
+         if (clock) return;
+-        line.setAlpha(between && held != null ? .72f : 1f);
++        float opacity = between && held != null ? .72f : 1f;
++        if (cueOpacity != opacity) {
++            line.animate().cancel();
++            if (reduced || !active || cueOpacity == 0) line.setAlpha(opacity);
++            else line.animate().alpha(opacity).setDuration(MotionRules.NORMAL).setInterpolator(PlayerMotion.EASE).start();
++            cueOpacity = opacity;
++        }
+         if (detail != null) {
+             String other = held == null ? "" : secondary == 1 ? held.translation : held.phonetic;
+@@ -128,5 +137,5 @@
+         boolean dense = PlayerVisuals.denseCue(prefs.getBoolean("softDense", true), start, next);
+         middle.animate().cancel(); middle.setTranslationY(dp(dense ? 3 : 14));
+-        middle.animate().translationY(0).setDuration(dense ? 120 : 320).setInterpolator(new DecelerateInterpolator()).start();
++        middle.animate().translationY(0).setDuration(dense ? 120 : 320).setInterpolator(new PathInterpolator(0, 0, .58f, 1)).start();
+     }
+     void foreground(boolean visible) {
+@@ -134,5 +143,11 @@
+         active = visible; setKeepScreenOn(clock && visible);
+         removeCallbacks(shift); cancelTimers();
+-        if (!visible) { middle.animate().cancel(); return; }
++        if (!visible) {
++            middle.animate().cancel();
++            if (clock) moveClock(false); else middle.setTranslationY(0);
++            if (line != null && !clock) { line.animate().cancel(); line.setAlpha(cueOpacity); }
++            top.animate().cancel(); bottom.animate().cancel();
++            return;
++        }
+         wake(); if (clock) postDelayed(shift, 60000);
+     }
+@@ -140,5 +155,5 @@
+     private void cancelTimers() { removeCallbacks(hide); removeCallbacks(dim); }
+     void wake() {
+-        cancelTimers(); controls(true); opacity(false);
++        cancelTimers(); opacity(false); controls(true);
+         if (!active || customizing) return;
+         if (!clock || prefs.getBoolean("autoHide", true)) postDelayed(hide, prefs.getInt("hideSeconds", 4) * 1000L);
+@@ -148,17 +163,25 @@
+         this.dimmed = dimmed;
+         float alpha = dimmed ? .32f : 1;
+-        top.setAlpha(alpha); bottom.setAlpha(alpha); middle.setAlpha(alpha);
++        top.setAlpha(alpha); bottom.setAlpha(alpha);
++        if (clock && active && !reduced) middle.animate().alpha(alpha).setInterpolator(PlayerMotion.EASE).setDuration(MotionRules.SLOW).start();
++        else middle.setAlpha(alpha);
+     }
+     private void controls(boolean visible) {
++        barsVisible = visible;
+         for (View bar : new View[]{top, bottom}) {
+-            boolean entering = visible && bar.getVisibility() != VISIBLE;
+-            bar.setVisibility(visible ? VISIBLE : INVISIBLE);
+-            if (entering && !reduced) PlayerMotion.enter(bar, 6, 1);
++            boolean entering = visible && (bar.getVisibility() != VISIBLE || bar.getAlpha() < 1);
++            bar.animate().cancel(); bar.setTranslationY(0);
++            if (!visible && !reduced && active) {
++                bar.animate().alpha(0).setDuration(MotionRules.FAST).setInterpolator(PlayerMotion.EASE)
++                    .withEndAction(() -> { if (!barsVisible) bar.setVisibility(INVISIBLE); }).start();
++            } else {
++                bar.setVisibility(visible ? VISIBLE : INVISIBLE); bar.setAlpha(dimmed ? .32f : 1);
++                if (entering && !reduced) PlayerMotion.enter(bar, 6, 1);
++            }
+         }
+     }
+     private void moveClock(boolean animate) {
+         int x = dp(drift < 2 ? -5 : 5), y = dp(drift % 2 == 1 ? 6 : -6);
+-        middle.animate().cancel();
+-        if (animate && !reduced) middle.animate().translationX(x).translationY(y).setDuration(320).start();
++        if (animate && !reduced) middle.animate().translationX(x).translationY(y).setDuration(MotionRules.SLOW).setInterpolator(PlayerMotion.EASE).start();
+         else { middle.setTranslationX(x); middle.setTranslationY(y); }
+     }
+--- a/app/src/main/java/zone/yby/edgemusic/StreamResolver.java
++++ b/app/src/main/java/zone/yby/edgemusic/StreamResolver.java
+@@ -6,4 +6,5 @@
+ final class StreamResolver {
+     final String url;
++    final String artwork;
+     final int bitrate;
+     final JSONObject lyric;
+@@ -14,6 +15,9 @@
+             String uid = request.serviceUid(() -> client.status(request.credential).opt("id"));
+             if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+-            JSONObject meta = client.detail(request.id, uid, request.bitrate());
++            JSONObject row = client.detailRow(request.id, uid, request.bitrate());
++            JSONObject meta = row.optJSONObject("meta");
++            if (meta == null) meta = row;
+             url = StreamRequest.mediaUrl(meta.opt("url"), !meta.isNull("freeTrialInfo") && !Boolean.FALSE.equals(meta.opt("freeTrialInfo")));
++            artwork = OmspClient.detailCover(row, request.id);
+             lyric = meta.optJSONObject("lyric");
+             double reported = meta.optDouble("bitrate", meta.optDouble("br", 0));
+@@ -23,4 +27,5 @@
+             url = client.playbackUrl(request.id, request.level);
+             bitrate = client.playbackBitrate();
++            artwork = "";
+             lyric = null;
+         } else throw new NetEaseAuth.Failure("INVALID_SOURCE");
+--- a/app/src/main/java/zone/yby/edgemusic/Ui.java
++++ b/app/src/main/java/zone/yby/edgemusic/Ui.java
+@@ -28,7 +28,8 @@
+     private static final CoverDecoder DECODER = new CoverDecoder();
+     private static final CoverRequests.Bindings<ImageView> BINDINGS = new CoverRequests.Bindings<>();
++    // Session (480) and player (800) may load together. Keep the same four-worker ceiling.
+     private static final CoverRequests<Bitmap> COVERS = new CoverRequests<>(DECODER,
+             (int)Math.min(24L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 6),
+-            Executors.newFixedThreadPool(3), Executors.newSingleThreadExecutor(), MAIN::post);
++            Executors.newFixedThreadPool(2), Executors.newFixedThreadPool(2), MAIN::post);
+ 
+     public static int dp(Context c, float v) {
+--- a/tests/ArtworkRulesTest.java
++++ b/tests/ArtworkRulesTest.java
+@@ -50,4 +50,15 @@
+         eq("cover enter", .94, ArtworkRules.ENTER_SCALE);
+         eq("cover offset", 8, ArtworkRules.ENTER_Y_DP);
++        eq("SparkMotion slow", 300, ArtworkRules.SLOW_MS);
++        eq("zero-height weight pass", 0, ArtworkRules.artPixels(1080, 0, 3, true));
++        eq("zero-width pass", 0, ArtworkRules.artPixels(0, 1000, 3, false));
++        eq("no overflow in a one-pixel slot", 1, ArtworkRules.artPixels(1055, 1, 3, false));
++        eq("portrait neighbors", 774, ArtworkRules.artPixels(1080, 945, 3, true));
++        eq("portrait no neighbors", 897, ArtworkRules.artPixels(1080, 945, 3, false));
++        eq("height-limited tight layout", 252, ArtworkRules.artPixels(810, 300, 3, true));
++        eq("fractional dpi cap", 1029, ArtworkRules.artPixels(1500, 1500, 2.625f, false));
++        eq("65 percent of measured odd side", 583, ArtworkRules.labelPixels(897, true));
++        eq("same size switch back to square", 897, ArtworkRules.labelPixels(897, false));
++        eq("disc on collapsed slot", 0, ArtworkRules.labelPixels(0, true));
+         for (int w : new int[]{270, 271, 360, 493, 494, 503, 504, 505, 720, 1160}) {
+             float edge = (w - Math.min(w, 504)) / 2f;
+@@ -141,4 +152,62 @@
+     }
+ 
++    private static void loading() {
++        ArtworkRules.Binding b = new ArtworkRules.Binding();
++        eq("unbound request", 0, b.request());
++        eq("unbound preview", false, b.allowsPreview(null));
++        b.bind(null, false);
++        eq("empty source never requests", 0, b.request());
++        eq("empty source never previews", false, b.allowsPreview(""));
++        b.bind("A", false);
++        long a = b.request();
++        eq("initial main request", true, a > 0);
++        eq("pending preview", true, b.allowsPreview("A"));
++        eq("pending is not full", false, b.hasFullImage("A"));
++        eq("foreign preview", false, b.allowsPreview("B"));
++        eq("paused rebind", false, b.bind("A", false));
++        eq("no duplicate request on rebind", 0, b.request());
++        eq("failure acknowledged", true, b.complete(a, false));
++        eq("preview remains on failure", true, b.allowsPreview("A"));
++        eq("failure is not full", false, b.hasFullImage("A"));
++        eq("retry same URL", false, b.bind("A", false));
++        long retry = b.request();
++        eq("retry renews ticket", true, retry > a);
++        eq("stale result cannot retire retry", false, b.complete(a, true));
++        eq("retry still owns request", 0, b.request());
++        eq("main replaces preview", true, b.complete(retry, true));
++        eq("current main delivered", true, b.hasFullImage("A"));
++        eq("different source is not full", false, b.hasFullImage("B"));
++        eq("null source is not full", false, b.hasFullImage(null));
++        eq("preview cannot downgrade", false, b.allowsPreview("A"));
++        eq("duplicate failure ignored", false, b.complete(retry, false));
++        eq("same source stays full", 0, b.request());
++        b.bind("A", true);
++        eq("switch to disc retains bitmap", 0, b.request());
++        eq("switch to disc retains quality", false, b.allowsPreview("A"));
++        eq("switch to disc retains main", true, b.hasFullImage("A"));
++        b.bind("B", true);
++        eq("old layer is not current", false, b.hasFullImage("A"));
++        eq("new URL starts empty", false, b.hasFullImage("B"));
++        long firstB = b.request();
++        b.bind("C", true);
++        long c = b.request();
++        b.bind("B", true);
++        long secondB = b.request();
++        eq("B-C-B ignores original main", false, b.complete(firstB, true));
++        eq("B-C-B ignores C failure", false, b.complete(c, false));
++        eq("B-C-B ignores C preview", false, b.allowsPreview("C"));
++        eq("B-C-B current preview", true, b.allowsPreview("B"));
++        eq("B-C-B final main", true, b.complete(secondB, true));
++        eq("B-C-B final quality", false, b.allowsPreview("B"));
++        b.bind("D", true);
++        long d = b.request();
++        b.bind("D", false);
++        eq("style change while pending", false, b.complete(d, true));
++        eq("style change can complete coalesced request", true, b.complete(b.request(), true));
++        b.bind("", false);
++        eq("drop preview on clear", false, b.allowsPreview("D"));
++        eq("cleared request", 0, b.request());
++    }
++
+     public static void main(String[] args) {
+         layout();
+@@ -147,4 +216,5 @@
+         rotation();
+         binding();
++        loading();
+         System.out.println("ArtworkRulesTest: " + checks + " checks passed");
+     }
+--- a/tests/CoverTest.java
++++ b/tests/CoverTest.java
+@@ -29,4 +29,6 @@
+         JSONObject row = new JSONObject();
+         row.put("album", new JSONObject().put("picUrl", THIRD));
++        row.put("al", new JSONObject().put("cover", "file:///bad"));
++        eq(THIRD, CoverSource.mapped(row, "songs"));
+         row.put("al", new JSONObject().put("cover", CDN).put("picUrl", THIRD));
+         eq(CDN, CoverSource.mapped(row, "songs"));
+@@ -54,4 +56,5 @@
+         eq(CDN + "?param=1600y1600", CoverSource.address(CDN, 2048));
+         eq(CDN + "?v=%2B&param=480y480&x=1#target", CoverSource.address(CDN + "?v=%2B&PARAM=16y16&x=1#target", 480));
++        eq(CDN + "&param=path?v=1&param=480y480", CoverSource.address(CDN + "&param=path?v=1", 480));
+         eq(CDN, CoverSource.address(CDN, 0));
+         eq(THIRD, CoverSource.address(THIRD, 800));
+@@ -72,11 +75,20 @@
+     private static final class Loader implements CoverRequests.Loader<Integer> {
+         int reads, decodes;
++        final List<String> urls = new ArrayList<>();
++        int miss, invalid, exhausted;
+         boolean fail;
+         public byte[] read(String address) throws IOException {
+             reads++;
++            urls.add(address);
+             if (fail) throw new IOException("synthetic");
++            if (miss > 0) { miss--; return null; }
+             return new byte[1];
+         }
+-        public Integer decode(byte[] bytes, int side) { decodes++; return side; }
++        public Integer decode(byte[] bytes, int side) {
++            decodes++;
++            if (side == exhausted) throw new OutOfMemoryError("synthetic");
++            if (side == invalid) return null;
++            return side;
++        }
+         public int bytes(Integer value) { return value; }
+     }
+@@ -89,5 +101,5 @@
+         requests.request(THIRD, 160, results::add); requests.request(THIRD, 160, results::add);
+         requests.request(THIRD, 800, results::add);
+-        check(small.size() == 1 && large.isEmpty()); small.remove().run();
++        check(small.size() == 1 && large.size() == 1); large.remove().run(); small.remove().run();
+         check(results.isEmpty() && mock.reads == 1 && mock.decodes == 2);
+         while (!main.isEmpty()) main.remove().run();
+@@ -103,4 +115,72 @@
+         WeakReference<Object> second = bindings.bind(row); check(first.get() == null && second.get() == row);
+         WeakReference<Object> third = bindings.bind(row); check(first.get() == null && second.get() == null && third.get() == row);
++    }
++
++    private static void fallback() {
++        Loader mock = new Loader();
++        ArrayDeque<Runnable> small = new ArrayDeque<>(), large = new ArrayDeque<>(), main = new ArrayDeque<>();
++        CoverRequests<Integer> requests = new CoverRequests<>(mock, 4096, small::add, large::add, main::add);
++        List<Integer> results = new ArrayList<>();
++        String url = CDN + "?k=%2B&param=64y64&key=1#cover";
++        String player = CDN + "?k=%2B&param=800y800&key=1#cover";
++        String session = player.replace("800y800", "480y480");
++        String thumb = player.replace("800y800", "160y160");
++
++        // 800 cannot decode; 480 is already in flight and fails. Promote the queued
++        // thumbnail without duplicating its transfer or dropping late player requests.
++        mock.invalid = 800;
++        requests.request(url, 160, results::add);
++        requests.request(url, 480, results::add);
++        requests.request(url, 800, results::add);
++        check(small.size() == 1 && large.size() == 2);
++        large.removeLast().run(); check(large.size() == 1 && main.isEmpty());
++        mock.miss = 1;
++        large.remove().run(); check(large.size() == 1 && main.isEmpty());
++        requests.request(url, 800, results::add);
++        large.remove().run(); small.remove().run();
++        check(results.isEmpty() && large.isEmpty() && small.isEmpty());
++        while (!main.isEmpty()) main.remove().run();
++        eq(Arrays.asList(player, session, thumb), mock.urls);
++        eq(Arrays.asList(160, 160, 160, 160), results);
++
++        // An inexact, density-adjusted thumbnail remains a valid fallback. No fresh
++        // 480 request, no fake 800 cache entry, and a later full-size request can win.
++        results.clear(); mock.urls.clear();
++        requests.request(url, 213, results::add); small.remove().run(); main.remove().run();
++        requests.request(url, 800, results::add); large.remove().run(); main.remove().run();
++        eq(Arrays.asList(213, 213), results); check(large.isEmpty());
++        mock.invalid = 0;
++        requests.request(url, 800, results::add); large.remove().run(); main.remove().run();
++        eq(Arrays.asList(213, 213, 800), results);
++        requests.request(url, 800, results::add); check(results.size() == 3); main.remove().run();
++        eq(Arrays.asList(player.replace("800y800", "213y213"), player, player), mock.urls);
++
++        // Different query values must not cross-hit. A totally failed chain is bounded.
++        results.clear(); mock.urls.clear(); mock.miss = 3;
++        requests.request(url.replace("key=1", "key=2"), 800, results::add);
++        for (int i = 0; i < 3; i++) large.remove().run();
++        check(large.isEmpty() && small.isEmpty() && results.isEmpty());
++        main.remove().run(); check(main.isEmpty() && results.size() == 1 && results.get(0) == null);
++        eq(3, mock.urls.size());
++        mock.miss = 1;
++        requests.request(url.replace("key=1", "key=2"), 800, results::add);
++        large.remove().run(); large.remove().run(); main.remove().run();
++        eq(480, results.get(1)); check(large.isEmpty());
++
++        // No synthesized URL for signed, third-party, explicit-port or local sources.
++        for (String exact : new String[]{CDN + "?param=8y8&token=foo", THIRD, "https://music.126.net:8443/a", "content://local/art"}) {
++            results.clear(); mock.urls.clear(); mock.miss = 1;
++            requests.request(exact, 800, results::add); large.remove().run(); main.remove().run();
++            eq(Arrays.asList(exact), mock.urls); check(results.get(0) == null && large.isEmpty() && small.isEmpty());
++            requests.request(exact, 192, results::add); small.remove().run(); main.remove().run();
++            mock.fail = true;
++            requests.request(exact, 800, results::add); large.remove().run(); main.remove().run();
++            eq(192, results.get(2)); mock.fail = false;
++        }
++        for (boolean noMemory : new boolean[]{false, true}) {
++            results.clear(); mock.urls.clear(); mock.fail = !noMemory; mock.exhausted = 800;
++            requests.request(CDN, 800, results::add); large.remove().run(); main.remove().run();
++            check(mock.urls.size() == 1 && results.get(0) == null && large.isEmpty() && small.isEmpty());
++        }
+     }
+ 
+@@ -172,5 +252,5 @@
+ 
+     public static void main(String[] args) throws Exception {
+-        mapping(); requests(); transport();
++        mapping(); requests(); fallback(); transport();
+         System.out.println("CoverTest: " + checks + " checks passed; synthetic transport, no sockets");
+     }
+--- a/tests/PlayerVisualsTest.java
++++ b/tests/PlayerVisualsTest.java
+@@ -56,4 +56,28 @@
+             }
+         }
++        check(MotionRules.FAST == 150 && MotionRules.NORMAL == 200 && MotionRules.SLOW == 300);
++        check(MotionRules.BURST_MS == 760 && MotionRules.AXIS_DP == 30 && MotionRules.SPLIT == .30f);
++        try (PrintWriter out = new PrintWriter(args[1], "UTF-8")) {
++            out.println(MotionRules.FAST + " " + MotionRules.NORMAL + " " + MotionRules.SLOW + " " + MotionRules.AXIS_DP
++                + " " + MotionRules.X1 + " " + MotionRules.Y1 + " " + MotionRules.X2 + " " + MotionRules.Y2);
++            for (int i = 0; i <= MotionRules.NORMAL; i++) {
++                float time = i / (float) MotionRules.NORMAL;
++                float enter = MotionRules.segment(time, true), leave = MotionRules.segment(time, false);
++                check(enter >= 0 && enter <= 1 && leave >= 0 && leave <= 1);
++                check(i <= 60 ? enter == 0 : leave == 1);
++                out.println(i + " " + enter + " " + leave);
++            }
++            for (int i = 0; i < 96; i++) {
++                MotionRules.Dot dot = new MotionRules.Dot(random);
++                check(!dot.at(0) && !dot.at(1));
++                for (int step = 0; step <= 32; step++) {
++                    double time = step / 32d;
++                    if (!dot.at(time)) continue;
++                    check(dot.alpha >= 0 && dot.alpha <= 1 && dot.size > 0 && Math.hypot(dot.x, dot.y) <= 1.04);
++                    out.println(dot.angle+" "+dot.start+" "+dot.end+" "+dot.delay+" "+dot.life+" "+dot.radius+" "+dot.phase
++                        +" "+time+" "+dot.x+" "+dot.y+" "+dot.size+" "+dot.alpha);
++                }
++            }
++        }
+         System.out.println("PlayerVisualsTest: " + checks + " checks passed");
+     }
+--- a/tests/StreamTransportTest.java
++++ b/tests/StreamTransportTest.java
+@@ -78,5 +78,31 @@
+         rejects("SOURCE", () -> new StreamResolver(omsp("old", "higher", ENDPOINT, "user+a")));
+         check(count == 10 && replies.isEmpty());
+-        System.out.println("StreamTransportTest: " + checks + " checks passed; 10 synthetic responses, no sockets");
++        check(first.artwork.isEmpty() && second.artwork.isEmpty());
++        String art = "https://image.invalid/art";
++        for (String item : new String[]{
++            "\"id\":\"item&1\",\"al\":{\"picUrl\":\"http://image.invalid/art\"},\"meta\":{",
++            "\"id\":\"item&1\",\"meta\":{\"cover\":\"" + art + "\",",
++            "\"meta\":{\"id\":\"item&1\",\"picUrl\":\"" + art + "\","}) {
++            replies.add(GOOD.replace("\"meta\":{", item));
++            StreamResolver got = new StreamResolver(request);
++            check(got.artwork.equals(art) && got.url.equals(first.url));
++        }
++        for (String item : new String[]{"\"id\":\"other\",\"meta\":{\"id\":\"item&1\",", "\"meta\":{",
++                "\"id\":\"item&1\",\"meta\":{\"id\":\"other\","}) {
++            replies.add(GOOD.replace("\"meta\":{", item + "\"picUrl\":\"" + art + "\","));
++            check(new StreamResolver(request).artwork.isEmpty());
++        }
++        for (boolean firstMiss : new boolean[]{true,false}) {
++            ArtworkRecovery recovery = new ArtworkRecovery("stale", true);
++            if (firstMiss) recovery.failed(); else recovery.detail(art);
++            check(recovery.take(false).isEmpty());
++            if (firstMiss) recovery.detail(art); else recovery.failed();
++            check(recovery.take(true).isEmpty());
++            check(recovery.take(false).equals(art) && recovery.take(false).isEmpty());
++        }
++        ArtworkRecovery missing = new ArtworkRecovery("", false);
++        check(missing.take(false) == null && missing.take(false).isEmpty());
++        check(count == 16 && replies.isEmpty());
++        System.out.println("StreamTransportTest: " + checks + " checks passed; 16 synthetic responses, no sockets");
+     }
+ }
+--- a/tests/run-player-visuals-tests.sh
++++ b/tests/run-player-visuals-tests.sh
+@@ -9,6 +9,12 @@
+ }
+ trap cleanup EXIT
+-javac --release 8 -encoding UTF-8 -Xlint:all,-options -Werror -d "$OUT" "$ROOT/app/src/main/java/zone/yby/edgemusic/PlayerVisuals.java" "$ROOT/tests/PlayerVisualsTest.java"
+-java -cp "$OUT" zone.yby.edgemusic.PlayerVisualsTest "$OUT/sample.txt"
++javac --release 8 -encoding UTF-8 -Xlint:all,-options -Werror -d "$OUT" "$ROOT/app/src/main/java/zone/yby/edgemusic/PlayerVisuals.java" "$ROOT/app/src/main/java/zone/yby/edgemusic/MotionRules.java" "$ROOT/tests/PlayerVisualsTest.java"
++java -cp "$OUT" zone.yby.edgemusic.PlayerVisualsTest "$OUT/sample.txt" "$OUT/motion.txt"
++SPARK=${SPARKUI_ROOT:-"$ROOT/../.tools/spark130"}/library/src/main/ets
++if [ -f "$SPARK/components/transition/TransitionSpec.ets" ] && command -v node >/dev/null; then
++  node "$ROOT/tests/spark-motion.mjs" "$SPARK" "$OUT/motion.txt"
++else
++  echo 'SparkUI differential skipped: requires local SparkUI v1.3.0 and Node'
++fi
+ SRC=${EDGEMUSIC_CORE:-"$ROOT/../EdgeMusic-Core"}/entry/src/main/ets/theme/Palette.ets
+ if [ ! -f "$SRC" ] || ! command -v node >/dev/null; then echo 'Palette differential skipped: requires local Core and Node'; exit 0; fi
+--- a/tests/run-stream-tests.sh
++++ b/tests/run-stream-tests.sh
+@@ -15,4 +15,4 @@
+ if [ ! -r "$JSON" ]; then JSON="$ROOT/../.tools/android-json-test/extracted/usr/share/java/com.android.json.jar"; fi
+ if [ ! -r "$JSON" ]; then echo 'StreamTransportTest needs libandroid-json-java (set ANDROID_JSON_JAR)' >&2; exit 1; fi
+-javac --release 8 -encoding UTF-8 -cp "$OUT:$JSON" -d "$OUT" "$SRC/Entry.java" "$SRC/CoverSource.java" "$SRC/OmspClient.java" "$SRC/NetEaseClient.java" "$SRC/StreamResolver.java" "$ROOT/tests/StreamTransportTest.java"
++javac --release 8 -encoding UTF-8 -cp "$OUT:$JSON" -d "$OUT" "$SRC/Entry.java" "$SRC/CoverSource.java" "$SRC/ArtworkRecovery.java" "$SRC/OmspClient.java" "$SRC/NetEaseClient.java" "$SRC/StreamResolver.java" "$ROOT/tests/StreamTransportTest.java"
+ java -cp "$OUT:$JSON" zone.yby.edgemusic.StreamTransportTest
+--- a/tests/spark-motion.mjs
++++ b/tests/spark-motion.mjs
+@@ -0,0 +1,38 @@
++// Offline differential against the official OSpark-Team/SparkUI v1.3.0 checkout, not bundled here.
++import fs from 'node:fs';
++import assert from 'node:assert/strict';
++import {stripTypeScriptTypes} from 'node:module';
++const [root, input] = process.argv.slice(2);
++const read = file => fs.readFileSync(`${root}/${file}.ets`, 'utf8');
++const moduleAt = file => import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(read(file))).toString('base64'));
++const {sparkTransitionSpec} = await moduleAt('components/transition/TransitionSpec');
++const {drawBurst} = await moduleAt('components/particle-burst/BurstMotion');
++const theme = read('theme/tokens/SparkTheme');
++const [tokens,...rows] = fs.readFileSync(input, 'utf8').trim().split('\n').map(line => line.split(' ').map(Number));
++const speeds = ['Fast','Normal','Slow'].map(key => +theme.match(new RegExp(`duration${key}: number = (\\d+)`))[1]);
++const ease = JSON.parse(theme.match(/easeStandard: number\[\] = (\[[^\]]+\])/)[1]);
++const [,duration,,offset] = tokens;
++assert.deepEqual(tokens, [...speeds,offset,...ease]);
++const near = (a,b,tol=1e-9) => assert.ok(Math.abs(a-b) < tol, `actual ${a}, expected ${b}`);
++for (const forward of [true,false]) {
++  const {enter,leave} = sparkTransitionSpec('shared-axis-x', forward);
++  assert.equal(enter.translateX, `${forward ? offset : -offset}vp`);
++  assert.equal(leave.translateX, `${forward ? -offset : offset}vp`);
++  for (const side of [enter,leave]) {
++    assert.equal(side.transformDelay,0); assert.equal(side.transformDuration,1);
++    const fraction = t => Math.max(0,Math.min(1,(t-Math.round(duration*side.opacityDelay))/Math.round(duration*side.opacityDuration)));
++    for (const [t,incoming,outgoing] of rows.slice(0,duration+1)) near(side===enter?incoming:outgoing, fraction(t), 1e-6);
++  }
++}
++const dots = rows.slice(duration+1);
++assert.ok(dots.length > 1000);
++for (const [angle,start,end,delay,life,radius,phase,time,x,y,size,alpha] of dots) {
++  const dot = {angle,start,end,delay,life,radius,phase,drift:1};
++  const arcs = [];
++  const ctx = {beginPath(){},clearRect(){},save(){},restore(){},clip(){},fill(){},arc(cx,cy,r){arcs.push([cx-1,cy-1,r,this.globalAlpha]);}};
++  drawBurst(ctx,[dot],time,'#123456',0,1,2,2);
++  assert.equal(arcs.length,3);
++  for (const [k,n] of [x,y,size,alpha].entries()) near(arcs[2][k],n);
++  near(arcs[1][2],size*2.1); near(arcs[1][3],alpha*.18);
++}
++console.log(`SparkUI v1.3.0 differential: speed/curve tokens, ${duration+1} axis samples per direction, ${dots.length} particle states matched`);

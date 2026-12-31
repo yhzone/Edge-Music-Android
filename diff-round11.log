@@ -1,0 +1,84 @@
+--- previous/app/build.gradle
++++ current/app/build.gradle
+@@ -14,4 +14,4 @@
+         targetSdk 33
+-        versionCode 30005009
+-        versionName '3.5.0-android.9-dev'
++        versionCode 30005010
++        versionName '3.5.0-android.10-dev'
+     }
+--- previous/app/src/main/java/zone/yby/edgemusic/MainActivity.java
++++ current/app/src/main/java/zone/yby/edgemusic/MainActivity.java
+@@ -267,2 +267,4 @@
+         super.onResume(); foregroundVisible = true;
++        // Recheck elapsed time on return from a scanner. Do not cancel or issue a new challenge.
++        if (loginSheet != null) loginSheet.expire();
+         if (playerArtwork != null) playerArtwork.setRunning(!reduceMotion && media != null && playerReady && media.isPlaying());
+--- previous/app/src/main/java/zone/yby/edgemusic/QrAttempt.java
++++ current/app/src/main/java/zone/yby/edgemusic/QrAttempt.java
+@@ -40,2 +40,4 @@
+     public boolean waiting() { return state == Phase.WAITING || state == Phase.CONFIRM || state == Phase.RETRY; }
++    /** Polling keeps the same challenge on screen, including during a long WeChat check. */
++    public boolean canCapture(boolean hasImage) { return hasImage && (waiting() || state == Phase.POLLING); }
+     public boolean expire(long now) {
+--- previous/app/src/main/java/zone/yby/edgemusic/QrLoginSheet.java
++++ current/app/src/main/java/zone/yby/edgemusic/QrLoginSheet.java
+@@ -91,3 +91,3 @@
+                     if (!active() || !attempt.issued(now())) return;
+-                    key = challenge; image.setImageBitmap(bitmap); image.setVisibility(View.VISIBLE);
++                    key = challenge; showChallenge(bitmap);
+                     handler.postDelayed(this::expire, QrAttempt.TTL_MS);
+@@ -103,5 +103,14 @@
+     }
++    private void showChallenge(Bitmap bitmap) {
++        // Same-device login: the user can capture the QR and use the official app's album scanner.
++        // Only change this dialog, never the host Activity or another window.
++        image.setImageBitmap(bitmap);
++        image.setVisibility(bitmap == null ? View.GONE : View.VISIBLE);
++        Window window = dialog.getWindow();
++        if (attempt.canCapture(bitmap != null)) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
++        else window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
++    }
+     private void clearChallenge() {
+         handler.removeCallbacksAndMessages(null); key = null;
+-        image.setImageDrawable(null); image.setVisibility(View.GONE);
++        showChallenge(null);
+     }
+@@ -109,3 +118,3 @@
+     void dismiss() { cancel(); dialog.dismiss(); }
+-    private void expire() {
++    void expire() {
+         if (active() && attempt.expire(now())) expired();
+@@ -117,7 +126,8 @@
+         else if (attempt.phase() == QrAttempt.Phase.RETRY) message.setText(R.string.core_scan_retry);
+-        else if (QrAttempt.QQ.equals(attempt.endpoint)) message.setText("请用另一台设备上的 QQ 扫码。");
+-        else if (QrAttempt.WECHAT.equals(attempt.endpoint)) message.setText("请用另一台设备上的微信扫码。");
+-        else if (attempt.direct() || QrAttempt.BALANCED.equals(attempt.endpoint) || QrAttempt.RAIN.equals(attempt.endpoint))
+-            message.setText(R.string.core_scan_netease);
+-        else message.setText(R.string.core_scan_omsp);
++        else {
++            String app = QrAttempt.QQ.equals(attempt.endpoint) ? "QQ" : QrAttempt.WECHAT.equals(attempt.endpoint) ? "微信"
++                : attempt.direct() || QrAttempt.BALANCED.equals(attempt.endpoint) || QrAttempt.RAIN.equals(attempt.endpoint)
++                    ? "网易云音乐" : "对应应用";
++            message.setText("请用" + app + "扫码。若支持相册识别，可截屏后从“扫一扫”选择截图。\n请勿转发，使用后删除截图。");
++        }
+         handler.postDelayed(this::poll, QrAttempt.POLL_MS);
+--- previous/tests/QrAttemptTest.java
++++ current/tests/QrAttemptTest.java
+@@ -22,2 +22,16 @@
+         for (String route : new String[]{"", QrAttempt.BALANCED, QrAttempt.RAIN, QrAttempt.QQ, QrAttempt.WECHAT, "https://example.org/sub?client=a"}) {
++            QrAttempt capture = new QrAttempt(route);
++            check(!capture.canCapture(true));
++            check(capture.issued(0) && capture.canCapture(true) && !capture.canCapture(false));
++            check(capture.poll(3000) && capture.canCapture(true));
++            check(!capture.expire(35000) && capture.canCapture(true));
++            check(capture.retry("TIMEOUT", 38000) && capture.canCapture(true));
++            check(capture.poll(41000) && capture.result(1, 42000) && capture.canCapture(true));
++            check(capture.poll(45000) && capture.result(2, 46000) && !capture.canCapture(true));
++            check(capture.verified() && !capture.canCapture(true));
++            check(capture.saved(true) && !capture.canCapture(true));
++            capture = new QrAttempt(route); capture.issued(0); capture.cancel(); check(!capture.canCapture(true));
++            capture = new QrAttempt(route); capture.issued(0); capture.fail(); check(!capture.canCapture(true));
++            capture = new QrAttempt(route); capture.issued(0); check(capture.expire(180000) && !capture.canCapture(true));
++            capture = new QrAttempt(route); capture.manual(); check(!capture.canCapture(true));
+             QrAttempt a = poll(route);

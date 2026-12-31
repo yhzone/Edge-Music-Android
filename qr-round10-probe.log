@@ -1,0 +1,4 @@
+https://music.dev.yby.zone/ | key: 200/0 | create: 200/0 | link 540x540 ZXing-readable | check: 200/0 | waiting
+https://hx0elbtf.cn-nb1.rainapp.top/ | key: 200/0 | create: 200/0 | link 540x540 ZXing-readable | check: 200/0 | waiting
+https://qm.dev.yby.zone/qq/ | key: 200/0 | create: 200/0 | embedded-image 111x111 ZXing-readable | check: 200/0 | waiting
+https://qm.dev.yby.zone/wechat/ | key: 200/0 | create: 200/0 | embedded-image 470x470 ZXing-readable | check: TimeoutError

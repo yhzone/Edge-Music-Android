@@ -1,0 +1,340 @@
+--- previous/app/src/main/java/zone/yby/edgemusic/MainActivity.java
+
++++ current/app/src/main/java/zone/yby/edgemusic/MainActivity.java
+
+@@ -1737,6 +1737,9 @@
+
+     private void startQrLogin(final String provider) {
+         final int attempt = ++loginAttempt;
+         final String endpoint = omspEndpoint;
++        // QR issue and every poll share the server's anonymous NMTID/session context.
++        // Never seed a new account challenge with the previous account's credential.
++        final NetEaseClient netease = "netease".equals(provider) ? new NetEaseClient("") : null;
+         authProvider = provider;
+         authPhase = "正在获取二维码…";
+         authImage = null;
+@@ -1746,9 +1749,9 @@
+
+                 final String key;
+                 final Bitmap image;
+                 if ("netease".equals(provider)) {
+-                    JSONObject body = new NetEaseClient(cookie).qrKey();
++                    JSONObject body = netease.qrKey();
+                     key = body.optString("unikey", "");
+-                    image = QrCode.make("https://music.163.com/login?codekey=" + key, 360);
++                    image = QrCode.make(NetEaseAuth.qrUrl(key), 360);
+                 } else {
+                     String address = endpoint.trim();
+                     if (!OmspClient.validEndpoint(address)) throw new IllegalArgumentException("请输入有效的 HTTPS 服务地址。");
+@@ -1763,23 +1766,29 @@
+
+                     if (attempt != loginAttempt) return;
+                     authImage = image; authPhase = "waiting"; render();
+                     long deadline = SystemClock.elapsedRealtime() + 180000L;
+-                    main.postDelayed(() -> joinQrLogin(provider, key, deadline, attempt, endpoint), 3000);
++                    main.postDelayed(() -> joinQrLogin(provider, key, deadline, attempt, endpoint, netease), 3000);
+                 });
+             } catch (final Exception e) {
+-                main.post(() -> { if (attempt != loginAttempt) return; authPhase = "获取二维码失败，请检查网络或服务地址。"; render(); });
++                main.post(() -> {
++                    if (attempt != loginAttempt) return;
++                    authPhase = "netease".equals(provider) ? "获取二维码失败（NCM_ISSUE_" + NetEaseAuth.safeCode(e) + "），请稍后重试。"
++                        : "获取二维码失败，请检查网络或服务地址。";
++                    render();
++                });
+             }
+         });
+     }
+ 
+-    private void joinQrLogin(final String provider, final String key, final long deadline, final int attempt, final String endpoint) {
++    private void joinQrLogin(final String provider, final String key, final long deadline, final int attempt, final String endpoint,
++                             final NetEaseClient netease) {
+         if (attempt != loginAttempt) return;
+         if (SystemClock.elapsedRealtime() >= deadline) { authPhase = "二维码已过期，请重新生成。"; authImage = null; render(); return; }
+         pool.execute(() -> {
+             try {
+                 JSONObject result;
+-                if ("netease".equals(provider)) result = new NetEaseClient("").qrCheck(key);
++                if ("netease".equals(provider)) result = netease.qrCheck(key);
+                 else result = new OmspClient(endpoint, "").qrCheck(key);
+-                int status = "netease".equals(provider) ? result.optInt("code", 0) - 801 : result.optInt("status", -2);
++                int status = "netease".equals(provider) ? NetEaseAuth.qrStatus(result.opt("code")) : result.optInt("status", -2);
+                 if (status == 2) {
+                     final String credential = "netease".equals(provider)
+                         ? result.optString("_sessionCookie", "")
+@@ -1795,7 +1804,7 @@
+
+                     main.post(() -> {
+                         if (attempt != loginAttempt) return;
+                         if (!message.equals(authPhase)) { authPhase = message; render(); }
+-                        main.postDelayed(() -> joinQrLogin(provider, key, deadline, attempt, endpoint), 3000);
++                        main.postDelayed(() -> joinQrLogin(provider, key, deadline, attempt, endpoint, netease), 3000);
+                     });
+                 } else {
+                     main.post(() -> {
+@@ -1805,7 +1814,20 @@
+
+                     });
+                 }
+             } catch (Exception e) {
+-                main.postDelayed(() -> joinQrLogin(provider, key, deadline, attempt, endpoint), 3000);
++                final String safe = NetEaseAuth.safeCode(e);
++                main.post(() -> {
++                    if (attempt != loginAttempt) return;
++                    boolean retry = !"netease".equals(provider) || "NETWORK".equals(safe) || "TIMEOUT".equals(safe) || safe.matches("HTTP_5[0-9]{2}");
++                    if (retry) {
++                        if ("netease".equals(provider)) {
++                            authPhase = "网络暂不可用，正在重试（NCM_POLL_" + safe + "）"; render();
++                        }
++                        main.postDelayed(() -> joinQrLogin(provider, key, deadline, attempt, endpoint, netease), 3000);
++                    } else {
++                        authPhase = "二维码状态检查失败（NCM_POLL_" + safe + "）。请在网易云官方App确认账号状态后重新生成二维码。";
++                        authImage = null; render();
++                    }
++                });
+             }
+         });
+     }
+@@ -1813,37 +1835,51 @@
+
+     private void verifyToken(final String provider, final String token) {
+         final int attempt = ++loginAttempt;
+         final String endpoint = omspEndpoint;
+-        if (token.isEmpty() || token.indexOf('\r') >= 0 || token.indexOf('\n') >= 0) {
++        final String credential = "netease".equals(provider) ? NetEaseAuth.normalizeCredential(token) : token;
++        authImage = null;
++        if (credential == null || credential.isEmpty() || credential.indexOf('\r') >= 0 || credential.indexOf('\n') >= 0) {
+             authPhase = "登录凭证格式无效"; render(); return;
+         }
+         authPhase = "正在验证账号…"; render();
+         pool.execute(() -> {
+             try {
+                 if ("netease".equals(provider)) {
+-                    String uid = new NetEaseClient(token).accountUid();
++                    String uid = new NetEaseClient(credential).accountUid();
+                     main.post(() -> {
+                         if (attempt != loginAttempt) return;
+-                        cookie = token; neteaseUid = uid; authPhase = "connected"; authImage = null;
++                        cookie = credential; neteaseUid = uid; authPhase = "connected"; authImage = null;
+                         discoveryRequested = false; saveState(); setStatus("已验证并保存在本机。"); render();
+                     });
+                 } else {
+-                    JSONObject status = new OmspClient(endpoint, token).status(token);
++                    JSONObject status = new OmspClient(endpoint, credential).status(credential);
+                     String id = status.optString("id", "");
+                     if (id.isEmpty()) throw new IllegalStateException("OMSP identity");
+                     main.post(() -> {
+                         if (attempt != loginAttempt || !endpoint.equals(omspEndpoint)) return;
+-                        omspToken = token; authPhase = "connected"; authImage = null;
++                        omspToken = credential; authPhase = "connected"; authImage = null;
+                         discoveryRequested = false; saveState(); setStatus("已验证并保存在本机。"); render();
+                     });
+                 }
+             } catch (Exception e) {
+-                main.post(() -> { if (attempt != loginAttempt) return; authPhase = "登录失败，原有连接未更改。"; render(); });
++                final String safe = NetEaseAuth.safeCode(e);
++                main.post(() -> {
++                    if (attempt != loginAttempt) return;
++                    authPhase = "netease".equals(provider) ? "账号验证未通过（NCM_ACCOUNT_" + safe + "），原有连接未更改。"
++                        : "登录失败，原有连接未更改。";
++                    render();
++                });
+             }
+         });
+     }
+ 
+     private void loginWithCredential(String provider, String credential) {
+-        if (credential == null || credential.isEmpty()) { authPhase = "登录失败，请检查网络和登录信息后重试。"; render(); return; }
++        if ("netease".equals(provider)) credential = NetEaseAuth.normalizeCredential(credential);
++        if (credential == null || credential.isEmpty()) {
++            authPhase = "netease".equals(provider) ? "扫码已授权，但未收到有效登录凭证（NCM_SESSION_MISSING_SESSION）。请重新生成二维码。"
++                : "登录失败，请检查网络和登录信息后重试。";
++            authImage = null; render(); return;
++        }
++        authImage = null;
+         verifyToken(provider, credential);
+     }
+ 
+--- previous/app/src/main/java/zone/yby/edgemusic/NetEaseClient.java
+
++++ current/app/src/main/java/zone/yby/edgemusic/NetEaseClient.java
+
+@@ -7,6 +7,8 @@
+
+ import java.io.InputStream;
+ import java.io.InputStreamReader;
+ import java.net.HttpURLConnection;
++import java.net.CookieManager;
++import java.net.URI;
+ import java.net.URL;
+ import java.net.URLEncoder;
+ import java.nio.charset.StandardCharsets;
+@@ -16,30 +18,59 @@
+
+ /** Minimal Android transport for the NetEase web APIs used by EdgeMusic. */
+ public final class NetEaseClient {
+     public static final String BASE = "https://music.163.com";
+-    private final String cookie;
++    private final CookieManager cookies;
+     private String responseSessionCookie = "";
+-    public NetEaseClient(String cookie) { this.cookie = cookie == null ? "" : cookie; }
++    public NetEaseClient(String cookie) {
++        cookies = NetEaseAuth.cookieManager(cookie);
++    }
+ 
+     private String request(String address) throws Exception {
+         HttpURLConnection c = (HttpURLConnection) new URL(address).openConnection();
+-        c.setConnectTimeout(12000);
+-        c.setReadTimeout(18000);
+-        c.setInstanceFollowRedirects(false);
+-        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) EdgeMusic/3.5.0");
+-        c.setRequestProperty("Referer", "https://music.163.com/");
+-        if (!cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
+-        int code = c.getResponseCode();
+-        responseSessionCookie = sessionCookie(c.getHeaderFields());
+-        if (code >= 300 && code < 400) { c.disconnect(); throw new IllegalStateException("Unexpected redirect"); }
+-        InputStream stream = code >= 400 ? c.getErrorStream() : c.getInputStream();
+-        if (stream == null) throw new IllegalStateException("HTTP " + code);
+-        StringBuilder out = new StringBuilder();
+-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+-            String line;
+-            while ((line = reader.readLine()) != null) out.append(line);
+-        }
+-        if (code >= 400) throw new IllegalStateException("HTTP " + code);
+-        return out.toString();
++        URI uri = URI.create(address);
++        try {
++            c.setConnectTimeout(12000);
++            c.setReadTimeout(18000);
++            c.setInstanceFollowRedirects(false);
++            c.setUseCaches(false);
++            c.setRequestProperty("Cache-Control", "no-cache");
++            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) EdgeMusic/3.5.0");
++            c.setRequestProperty("Referer", "https://music.163.com/");
++            c.setRequestProperty("Accept", "application/json");
++            String context = cookieHeader(address);
++            if (!context.isEmpty()) c.setRequestProperty("Cookie", context);
++            int code = c.getResponseCode();
++            responseSessionCookie = NetEaseAuth.sessionCookie(c.getHeaderFields());
++            cookies.put(uri, c.getHeaderFields());
++            if (code >= 300 && code < 400) throw new NetEaseAuth.Failure("HTTP_" + code);
++            InputStream stream = code >= 400 ? c.getErrorStream() : c.getInputStream();
++            if (stream == null) throw new NetEaseAuth.Failure("HTTP_" + code);
++            StringBuilder out = new StringBuilder();
++            try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
++                String line;
++                while ((line = reader.readLine()) != null) out.append(line);
++            }
++            if (code >= 400) throw new NetEaseAuth.Failure("HTTP_" + code);
++            return out.toString();
++        } finally { c.disconnect(); }
++    }
++
++    private static String joinCookies(List<String> values) {
++        StringBuilder result = new StringBuilder();
++        if (values == null) return "";
++        for (String value : values) {
++            if (value == null || value.isEmpty()) continue;
++            if (result.length() > 0) result.append("; ");
++            result.append(value);
++        }
++        return result.toString();
++    }
++
++    private String cookieHeader(String address) throws java.io.IOException {
++        return joinCookies(cookies.get(URI.create(address), java.util.Collections.emptyMap()).get("Cookie"));
++    }
++
++    private static NetEaseAuth.Failure apiFailure(int code) {
++        return new NetEaseAuth.Failure(code < 0 ? "API_NEG_" + -(long) code : "API_" + code);
+     }
+ 
+     private String enc(String value) {
+@@ -126,10 +157,12 @@
+
+ 
+     public String accountUid() throws Exception {
+         String body = request(BASE + "/api/nuser/account/get");
+-        JSONObject profile = new JSONObject(body).optJSONObject("profile");
+-        String uid = profile == null ? "" : profile.optString("userId", "");
+-        if (!uid.matches("[0-9]+") || Long.parseLong(uid) <= 0) throw new IllegalStateException("Missing account identity");
+-        return uid;
++        JSONObject result = new JSONObject(body);
++        if (result.opt("code") instanceof Number && result.optInt("code") != 200)
++            throw apiFailure(result.optInt("code"));
++        JSONObject profile = result.optJSONObject("profile");
++        if (profile == null) throw new NetEaseAuth.Failure("INVALID_PROFILE");
++        return NetEaseAuth.accountId(profile.opt("userId"));
+     }
+ 
+     public List<Entry> albumTracks(String id) throws Exception {
+@@ -190,52 +223,31 @@
+
+     }
+ 
+     public JSONObject qrKey() throws Exception {
+-        return new JSONObject(request(BASE + "/api/login/qrcode/unikey?type=1"));
++        JSONObject result = new JSONObject(request(BASE + "/api/login/qrcode/unikey?type=1"));
++        if (result.opt("code") instanceof Number && result.optInt("code") != 200)
++            throw apiFailure(result.optInt("code"));
++        Object key = result.opt("unikey");
++        if (!(key instanceof String)) throw new NetEaseAuth.Failure("INVALID_KEY");
++        NetEaseAuth.qrUrl((String) key); // Same validation and URL encoding as the renderer.
++        return result;
+     }
+ 
+     public JSONObject qrCheck(String key) throws Exception {
+         JSONObject result = new JSONObject(request(BASE + "/api/login/qrcode/client/login?key=" + enc(key) + "&type=1"));
++        int status = NetEaseAuth.qrStatus(result.opt("code"));
+         // Consume the credential from this poll, not a second request which may lose Set-Cookie.
+-        if (result.optInt("code") == 803) result.put("_sessionCookie", responseSessionCookie);
++        if (status == 2) {
++            // Authentication still requires a fresh MUSIC_U in this successful poll.
++            // Include the issue-time NMTID, without treating an old jar alone as authorization.
++            String session = responseSessionCookie.isEmpty() ? ""
++                : NetEaseAuth.normalizeCredential(cookieHeader(BASE + "/api/nuser/account/get") + "; " + responseSessionCookie);
++            result.put("_sessionCookie", session);
++        }
+         return result;
+     }
+ 
+-    private String sessionCookie(java.util.Map<String, java.util.List<String>> headers) {
+-        StringBuilder out = new StringBuilder();
+-        boolean authenticated = false;
+-        for (java.util.Map.Entry<String, java.util.List<String>> header : headers.entrySet()) {
+-            if (header.getKey() == null || !"set-cookie".equalsIgnoreCase(header.getKey()) || header.getValue() == null) continue;
+-            for (String line : header.getValue()) {
+-                if (line == null) continue;
+-                String pair = line.split(";", 2)[0].trim();
+-                if (pair.startsWith("MUSIC_U=") || pair.startsWith("__csrf=") || pair.startsWith("NMTID=")) {
+-                    if (pair.startsWith("MUSIC_U=") && pair.length() > 8) authenticated = true;
+-                    if (out.length() > 0) out.append("; ");
+-                    out.append(pair);
+-                }
+-            }
+-        }
+-        return authenticated ? out.toString() : "";
+-    }
+-
+     public String qrCookie(String key) throws Exception {
+-        HttpURLConnection c = (HttpURLConnection) new URL(BASE + "/api/login/qrcode/client/login?key=" +
+-            enc(key) + "&type=1").openConnection();
+-        c.setConnectTimeout(12000); c.setReadTimeout(18000);
+-        c.setRequestProperty("User-Agent", "Mozilla/5.0 EdgeMusic/3.5.0");
+-        c.setRequestProperty("Referer", "https://music.163.com/");
+-        c.getResponseCode();
+-        StringBuilder out = new StringBuilder();
+-        java.util.List<String> cookies = c.getHeaderFields().get("Set-Cookie");
+-        if (cookies != null) for (String line : cookies) {
+-            if (line == null) continue;
+-            String pair = line.split(";", 2)[0].trim();
+-            if (pair.startsWith("MUSIC_U=") || pair.startsWith("__csrf=") || pair.startsWith("NMTID=")) {
+-                if (out.length() > 0) out.append("; ");
+-                out.append(pair);
+-            }
+-        }
+-        return out.toString();
++        return qrCheck(key).optString("_sessionCookie", "");
+     }
+ 
+     public JSONObject playlistCreate(String name) throws Exception {

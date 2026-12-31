@@ -1,0 +1,9 @@
+Verified signatures, matching .11/.12 certificate SHA-256 b3056b9115c37822fcd9cf00883fd2422fe8a143eb9036421fd24be130e1f307
+package: name='zone.yby.edgemusic' versionCode='30005012' versionName='3.5.0-android.12-dev' platformBuildVersionName='14' platformBuildVersionCode='34' compileSdkVersion='34' compileSdkVersionCodename='14'
+sdkVersion:'23'
+targetSdkVersion:'33'
+launchable-activity: name='zone.yby.edgemusic.MainActivity'  label='' icon=''
+APK CRC OK; 3 DEX inspected; artwork, stage, service, both widgets present; no OfficialLoginActivity
+Debug APK SHA-256 0c9bca1f7040c5391ab9019470ef6b4a8dbbf21bc6eb2a5581ed1a6ab411081c
+Lint: 0 errors, 386 warnings
+ADB attached count: 0 ; no installation or device acceptance performed

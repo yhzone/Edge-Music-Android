@@ -1,0 +1,26 @@
+ArtworkRulesTest: 53 checks passed
+LyricFollowTest: 4095 checks passed
+LayoutRulesTest: 237 checks passed
+ListeningLedgerTest: 330 assertions passed
+LyricSourcesTest: 53 checks passed
+LyricParserTest: 232 assertions passed
+Core Lyrics differential: 483 invented cases, 6519 position probes matched (Node built-in type erasure)
+PlaybackOrderTest: 3909 assertions passed
+PlaybackRulesTest: 18 checks passed
+RecommendationTest: 33 cases, 215 assertions, 0 failures
+ShellPresentationTest: 796 checks passed
+PanelStateTest: 216 checks passed
+SweepTimingTest: 2229 checks passed
+test_checked_in_output_and_cli_are_reproducible (test_core_strings.CoreStringsTest.test_checked_in_output_and_cli_are_reproducible) ... ok
+test_custom_source_root_and_reordered_json_are_supported (test_core_strings.CoreStringsTest.test_custom_source_root_and_reordered_json_are_supported) ... ok
+test_escaping_round_trips_without_xml_or_android_interpretation (test_core_strings.CoreStringsTest.test_escaping_round_trips_without_xml_or_android_interpretation) ... ok
+test_every_original_name_and_decoded_value_is_preserved (test_core_strings.CoreStringsTest.test_every_original_name_and_decoded_value_is_preserved) ... ok
+test_format_conversion_preserves_types_positions_and_percent_literals (test_core_strings.CoreStringsTest.test_format_conversion_preserves_types_positions_and_percent_literals) ... ok
+test_locale_keys_and_argument_types_are_compatible (test_core_strings.CoreStringsTest.test_locale_keys_and_argument_types_are_compatible) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.368s
+
+OK
+unchanged: /root/workspace/EdgeMusic-Android/app/src/main/res/values/core_strings.xml
+unchanged: /root/workspace/EdgeMusic-Android/app/src/main/res/values-en/core_strings.xml

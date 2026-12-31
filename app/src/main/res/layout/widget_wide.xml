@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root" style="@style/widget_frame">
+    <ImageView android:id="@+id/widget_backdrop" style="@style/widget_backdrop" />
+    <LinearLayout android:id="@+id/widget_content" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:padding="14dp" android:gravity="center_vertical">
+        <ImageView android:id="@+id/widget_cover" style="@style/widget_cover"
+            android:layout_width="96dp" android:layout_height="96dp" android:layout_marginEnd="14dp"
+            android:background="@drawable/widget_pill_wide" />
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="match_parent" android:orientation="vertical">
+            <TextView android:id="@+id/widget_title" style="@style/widget_title" />
+            <TextView android:id="@+id/widget_subtitle" style="@style/widget_subtitle" />
+            <TextView android:id="@+id/widget_line" style="@style/widget_line"
+                android:text="" android:textSize="13sp" />
+            <include layout="@layout/widget_controls" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

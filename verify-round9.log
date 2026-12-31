@@ -1,0 +1,53 @@
+Verifies
+Verified using v1 scheme (JAR signing): true
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+Signer #1 certificate DN: C=US, O=Android, CN=Android Debug
+Signer #1 certificate SHA-256 digest: b3056b9115c37822fcd9cf00883fd2422fe8a143eb9036421fd24be130e1f307
+Signer #1 certificate SHA-1 digest: 7ee348f441018033b5f82f4cc9d7ff4b28f0bb28
+Signer #1 certificate MD5 digest: 7303d07d8424fb573dad4e50abf03bae
+Signer #1 key algorithm: RSA
+Signer #1 key size (bits): 2048
+Signer #1 public key SHA-256 digest: ee8d6f850692830cf89856d5b4f507ffb6b10caf5b675c6362e3ba58bde91f1c
+Signer #1 public key SHA-1 digest: b5dfcbf6527cdabbb52703c92a556ad901d959bc
+Signer #1 public key MD5 digest: 8d85a2cb65b6c97d01076a6a741c5c60
+WARNING: META-INF/com/android/build/gradle/app-metadata.properties not protected by signature. Unauthorized modifications to this JAR entry will not be detected. Delete or move the entry outside of META-INF/.
+package: name='zone.yby.edgemusic' versionCode='30005008' versionName='3.5.0-android.8-dev' platformBuildVersionName='14' platformBuildVersionCode='34' compileSdkVersion='34' compileSdkVersionCodename='14'
+sdkVersion:'23'
+targetSdkVersion:'33'
+uses-permission: name='android.permission.INTERNET'
+uses-permission: name='android.permission.FOREGROUND_SERVICE'
+uses-permission: name='android.permission.POST_NOTIFICATIONS'
+uses-permission: name='android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK'
+application-label:'云享社'
+application-label-en:'MusicEnjoy'
+application-icon-160:'res/drawable-nodpi-v4/app_icon.png'
+application-icon-65535:'res/drawable-nodpi-v4/app_icon.png'
+application: label='云享社' icon='res/drawable-nodpi-v4/app_icon.png'
+application-debuggable
+launchable-activity: name='zone.yby.edgemusic.MainActivity'  label='' icon=''
+feature-group: label=''
+  uses-feature: name='android.hardware.faketouch'
+  uses-implied-feature: name='android.hardware.faketouch' reason='default feature for all apps'
+main
+other-activities
+other-services
+supports-screens: 'small' 'normal' 'large' 'xlarge'
+supports-any-density: 'true'
+locales: '--_--' 'en'
+densities: '160' '65535'
+* daemon not running; starting now at tcp:5037
+* daemon started successfully
+List of devices attached
+
+811507 5fe0abb54526fe21e6def8ad8712303bae3910581837b77ebc0843a4bd3a61cd
+Counter({'Warning': 438}) Counter({'UnusedResources': 400, 'PluralsCandidate': 13, 'SetTextI18n': 9, 'ViewConstructor': 8, 'ClickableViewAccessibility': 2, 'InlinedApi': 1, 'OldTargetApi': 1, 'UnusedAttribute': 1, 'SetJavaScriptEnabled': 1, 'DrawAllocation': 1, 'IconLauncherShape': 1})
+Java checks 274867
+AndroidPcmOutput df62b7835b23b1cc0636620417881648e64e1c743d42142a4a1f6e90f63bcfc9
+PcmClock f5c89e366c4ca8017bdbfee099386ced49597c58073f973a2d32e3701bd30fa4
+PcmFrames 9ea3638aa938376bec26e47944ec9a3b090240e0c9925372ebff4b259dcf139a
+OfficialLoginActivity 44b1b160be36cedfeed2695bbbb7b0ae4b9c5776a626b0f886c712db2f0bc5c2
+OfficialPageLoad 7994a9c0c5be662af65b8826f36dff8a8a5a2f78be2353b02ede822e306a11a6

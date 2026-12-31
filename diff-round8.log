@@ -1,0 +1,256 @@
+--- previous/app/src/main/AndroidManifest.xml
++++ current/app/src/main/AndroidManifest.xml
+@@ -13,6 +13,7 @@
+         android:supportsRtl="true"
+         android:usesCleartextTraffic="false">
+         <service android:name=".PlaybackService" android:foregroundServiceType="mediaPlayback" android:exported="false" />
++        <activity android:name=".OfficialLoginActivity" android:exported="false" />
+         <activity android:name=".MainActivity" android:screenOrientation="unspecified" android:exported="true"
+             android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|uiMode">
+             <intent-filter>
+--- previous/app/build.gradle
++++ current/app/build.gradle
+@@ -12,8 +12,8 @@
+         applicationId 'zone.yby.edgemusic'
+         minSdk 23
+         targetSdk 33
+-        versionCode 30005006
+-        versionName '3.5.0-android.6-dev'
++        versionCode 30005007
++        versionName '3.5.0-android.7-dev'
+     }
+ 
+     buildTypes {
+--- previous/app/src/main/java/zone/yby/edgemusic/MainActivity.java
++++ current/app/src/main/java/zone/yby/edgemusic/MainActivity.java
+@@ -1361,6 +1361,17 @@
+ 
+     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+         super.onActivityResult(requestCode, resultCode, data);
++        if (requestCode == OfficialLoginActivity.REQUEST_CODE) {
++            int attempt = officialLoginAttempt; officialLoginAttempt = -1;
++            if (attempt != loginAttempt || isFinishing() || isDestroyed()) return;
++            if (resultCode == RESULT_OK && data != null) {
++                authProvider = "netease";
++                loginWithCredential("netease", data.getStringExtra(OfficialLoginActivity.EXTRA_CREDENTIAL));
++            } else {
++                authPhase = "已取消官方网页登录，原有连接未更改。"; render();
++            }
++            return;
++        }
+         if (requestCode == 1002) {
+             final Entry target = lyricImportTarget; lyricImportTarget = null;
+             if (target == null || resultCode != RESULT_OK || data == null || data.getData() == null) return;
+@@ -1641,6 +1652,7 @@
+         net.addView(Ui.button(this, "扫码登录网易云", false, v -> {
+             authProvider = "netease"; authPhase = ""; authImage = null; startQrLogin("netease");
+         }));
++        net.addView(Ui.button(this, "官方网页登录 / 安全验证", false, v -> openOfficialLogin()));
+         content.addView(net);
+         content.addView(Ui.spacer(this, 12));
+         LinearLayout omsp = Ui.card(this, 20);
+@@ -1718,6 +1730,9 @@
+             if (provider.equals("omsp") && !OmspClient.validEndpoint(omspEndpoint)) { setStatus("请输入有效的 HTTPS 服务地址。"); return; }
+             startQrLogin(provider);
+         }));
++        if ("netease".equals(provider)) {
++            content.addView(Ui.button(this, "官方网页登录 / 安全验证", false, v -> openOfficialLogin()));
++        }
+         content.addView(Ui.button(this, provider.equals("netease") ? "登录 OMSP 来源" : "登录网易云音乐", false, v -> {
+             loginAttempt++;
+             authProvider = provider.equals("netease") ? "omsp" : "netease";
+@@ -1733,6 +1748,18 @@
+     private String authProvider = "netease";
+     private String authPhase = "";
+     private Bitmap authImage;
++    private int officialLoginAttempt = -1;
++
++    private void openOfficialLogin() {
++        officialLoginAttempt = ++loginAttempt; authProvider = "netease"; authImage = null;
++        authPhase = "请在官方网页自行登录或完成验证；返回后仍需验证账号。";
++        render();
++        try { startActivityForResult(new Intent(this, OfficialLoginActivity.class), OfficialLoginActivity.REQUEST_CODE); }
++        catch (RuntimeException unavailable) {
++            officialLoginAttempt = -1;
++            authPhase = "无法打开官方登录页，请确认系统 WebView 可用；原有连接未更改。"; render();
++        }
++    }
+ 
+     private void startQrLogin(final String provider) {
+         final int attempt = ++loginAttempt;
+@@ -1824,7 +1851,9 @@
+                         }
+                         main.postDelayed(() -> joinQrLogin(provider, key, deadline, attempt, endpoint, netease), 3000);
+                     } else {
+-                        authPhase = "二维码状态检查失败（NCM_POLL_" + safe + "）。请在网易云官方App确认账号状态后重新生成二维码。";
++                        authPhase = "API_8821".equals(safe)
++                            ? "扫码未获授权（NCM_POLL_API_8821）。请使用下方官方网页登录，由官网处理必要的登录或验证；无需反复生成二维码。"
++                            : "二维码状态检查失败（NCM_POLL_" + safe + "）。请在网易云官方App确认账号状态，或使用官方网页登录。";
+                         authImage = null; render();
+                     }
+                 });
+@@ -2644,7 +2673,7 @@
+             try {
+                 LyricParser.LyricText text = new LyricParser.LyricText();
+                 if ("local".equals(track.provider)) {
+-                    text.normal = lyricFiles.read(track.provider, track.owner, track.kind, track.id);
++                    text = lyricFiles.readWords(track.provider, track.owner, track.kind, track.id);
+                 } else if ("netease".equals(track.provider)) {
+                     JSONObject lrc = new NetEaseClient(credential).lyrics(track.id);
+                     if (lrc.has("code") && lrc.optInt("code") != 200) throw new IllegalStateException("lyric_response");
+--- previous/app/src/main/java/zone/yby/edgemusic/LyricFiles.java
++++ current/app/src/main/java/zone/yby/edgemusic/LyricFiles.java
+@@ -13,7 +13,7 @@
+ import java.security.MessageDigest;
+ import java.security.NoSuchAlgorithmException;
+ 
+-/** Android's URI adaptation of Sidecars.readLrc; private sidecars contain imported text only. */
++/** Sidecars.readLrc/readWords adapted to app-private URI-associated lyric attachments. */
+ public final class LyricFiles {
+     public static final int MAX_BYTES = 524288;
+     private final File directory;
+@@ -21,6 +21,22 @@
+     public LyricFiles(File filesDirectory) { directory = new File(filesDirectory, "attached-lyrics-v1"); }
+ 
+     public static String readLrc(InputStream stream) throws IOException {
++        String text = legacyLrc(stream);
++        // LRC has both the original byte limit and Core cleanLyrics' serialized UTF-16 limit.
++        LyricDocument.encode(java.util.Collections.singletonMap("normal", text));
++        return text;
++    }
++
++    private static String legacyLrc(InputStream stream) throws IOException {
++        String decoded = readUtf8(stream, MAX_BYTES);
++        if (decoded.isEmpty()) throw new IOException("lyrics_empty");
++        String text = decoded.startsWith("\uFEFF") ? decoded.substring(1) : decoded;
++        LyricParser.LyricText input = new LyricParser.LyricText(); input.normal = text;
++        if (LyricParser.build(input).isEmpty()) throw new IOException("lyrics_invalid");
++        return text;
++    }
++
++    private static String readUtf8(InputStream stream, int maximumBytes) throws IOException {
+         if (stream == null) throw new IOException("lyrics_read");
+         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+         byte[] buffer = new byte[4096];
+@@ -29,36 +45,57 @@
+             if (count == 0) { // A defensive fallback for nonconforming stream implementations.
+                 int one = stream.read();
+                 if (one < 0) break;
+-                if (bytes.size() >= MAX_BYTES) throw new IOException("lyrics_size");
++                if (bytes.size() >= maximumBytes) throw new IOException("lyrics_size");
+                 bytes.write(one);
+             } else {
+-                if (count > MAX_BYTES - bytes.size()) throw new IOException("lyrics_size");
++                if (count > maximumBytes - bytes.size()) throw new IOException("lyrics_size");
+                 bytes.write(buffer, 0, count);
+             }
+         }
+-        if (bytes.size() == 0) throw new IOException("lyrics_empty");
+-        final String decoded;
+         try {
+-            decoded = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
++            return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                 .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes.toByteArray())).toString();
+         } catch (CharacterCodingException e) { throw new IOException("lyrics_encoding", e); }
+-        String text = decoded.startsWith("\uFEFF") ? decoded.substring(1) : decoded;
+-        LyricParser.LyricText input = new LyricParser.LyricText(); input.normal = text;
+-        if (LyricParser.build(input).isEmpty()) throw new IOException("lyrics_invalid");
+-        return text;
+     }
+ 
+     public synchronized String read(String provider, String owner, String kind, String id) throws IOException {
+-        File target = target(provider, owner, kind, id);
+-        if (!target.exists()) return "";
+-        try (InputStream stream = new FileInputStream(target)) { return readLrc(stream); }
++        return readWords(provider, owner, kind, id).normal;
++    }
++
++    public synchronized LyricParser.LyricText readWords(String provider, String owner, String kind, String id) throws IOException {
++        File document = target(provider, owner, kind, id, ".lyrics");
++        if (document.exists()) {
++            // Existing empty means no words, like Core readWords. Corruption must not silently
++            // revive a stale .5 attachment, including when a newer attachment was cleared.
++            try (InputStream stream = new FileInputStream(document)) {
++                String json = readUtf8(stream, LyricDocument.MAX_CHARS * 3);
++                return json.isEmpty() ? new LyricParser.LyricText() : LyricDocument.decode(json);
++            }
++        }
++        File legacy = target(provider, owner, kind, id, ".lrc");
++        LyricParser.LyricText result = new LyricParser.LyricText();
++        if (legacy.exists()) {
++            // Preserve .5's accepted files without rewriting/deleting them; fresh writes use
++            // the stricter Core JSON boundary. This is compatibility, not automatic migration.
++            try (InputStream stream = new FileInputStream(legacy)) { result.normal = legacyLrc(stream); }
++        }
++        return result;
+     }
+ 
+     public synchronized void write(String provider, String owner, String kind, String id, String text) throws IOException {
++        if (text == null) throw new IOException("lyrics_invalid");
+         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+-        try (InputStream stream = new java.io.ByteArrayInputStream(bytes)) { readLrc(stream); }
++        final String normal;
++        try (InputStream stream = new java.io.ByteArrayInputStream(bytes)) { normal = readLrc(stream); }
++        // Attaching LRC replaces the entire edition; old translated/word fields do not survive.
++        writeWords(provider, owner, kind, id, java.util.Collections.singletonMap("normal", normal));
++    }
++
++    public synchronized void writeWords(String provider, String owner, String kind, String id,
++                                       java.util.Map<String, ?> words) throws IOException {
++        byte[] bytes = LyricDocument.encode(words).getBytes(StandardCharsets.UTF_8);
+         if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("lyrics_directory");
+-        File target = target(provider, owner, kind, id);
++        File target = target(provider, owner, kind, id, ".lyrics");
+         File temporary = File.createTempFile("lyrics-", ".tmp", directory);
+         try {
+             try (FileOutputStream stream = new FileOutputStream(temporary)) {
+@@ -71,7 +108,7 @@
+         }
+     }
+ 
+-    private File target(String provider, String owner, String kind, String id) {
++    private File target(String provider, String owner, String kind, String id, String extension) {
+         // Length-prefix the full tuple: unlike bracket/comma concatenation, arbitrary IDs cannot collide.
+         StringBuilder key = new StringBuilder();
+         for (String part : new String[]{provider, owner, kind, id}) {
+@@ -82,7 +119,7 @@
+             byte[] hash = MessageDigest.getInstance("SHA-256").digest(key.toString().getBytes(StandardCharsets.UTF_8));
+             StringBuilder name = new StringBuilder();
+             for (byte b : hash) name.append(String.format(java.util.Locale.ROOT, "%02x", b & 255));
+-            return new File(directory, name + ".lrc");
++            return new File(directory, name + extension);
+         } catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+     }
+ }
+--- previous/tools/package-dev.py
++++ current/tools/package-dev.py
+@@ -33,7 +33,8 @@
+     build_log = build_log_path.read_text(encoding='utf-8')
+     if 'BUILD SUCCESSFUL' not in build_log or 'BUILD FAILED' in build_log or '> Task :app:lintDebug' not in build_log:
+         raise ValueError('Final verified build log is absent or failed')
+-    test_log = (root / f'test-round{args.round}-final.log').read_text(encoding='utf-8')
++    test_log_path = root / f'test-round{args.round}-final.log'
++    test_log = test_log_path.read_text(encoding='utf-8')
+     if 'FAIL' in test_log or 'ERROR' in test_log or '\nOK\n' not in test_log:
+         raise ValueError('Offline regression log is absent or failed')
+     counts = re.findall(r'\b(\d+) (?:assertions|checks)(?: passed|,)', test_log)
+@@ -47,12 +48,18 @@
+         raise ValueError('Final lint report still contains errors')
+     apk_path = root / 'app/build/outputs/apk/debug/app-debug.apk'
+     build_inputs = [p for p in (root / 'app/src').rglob('*') if p.is_file()]
+-    build_inputs.extend(root / p for p in ('build.gradle', 'settings.gradle', 'gradle.properties', 'app/build.gradle'))
++    build_inputs.extend(p for p in (root / 'app/libs').rglob('*') if p.is_file())
++    build_inputs.extend(root / p for p in ('build.gradle', 'settings.gradle', 'gradle.properties', 'app/build.gradle', 'app/proguard-rules.pro'))
+     latest_input = max(p.stat().st_mtime_ns for p in build_inputs)
+     # Lint can reuse a byte-identical report after a fresh successful analysis. Its XML
+     # mtime is not a freshness proof; require the successful lint build log to be newer.
+     if apk_path.stat().st_mtime_ns < latest_input or build_log_path.stat().st_mtime_ns < latest_input:
+         raise ValueError('APK or verified lint build predates an input; rebuild before packaging')
++    regression_inputs = [p for directory in ('app/src/main/java', 'tests')
++                         for p in (root / directory).rglob('*')
++                         if p.is_file() and '__pycache__' not in p.parts and p.suffix != '.pyc']
++    if test_log_path.stat().st_mtime_ns < max(p.stat().st_mtime_ns for p in regression_inputs):
++        raise ValueError('Regression log predates source or tests; rerun before packaging')
+     files = {}
+     for directory in ('app/src', 'app/libs', 'tests', 'tools'):
+         for path in sorted((root / directory).rglob('*')):

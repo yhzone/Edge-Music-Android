@@ -1,0 +1,21 @@
+ListeningLedgerTest: 330 assertions passed
+RecommendationTest: 33 cases, 215 assertions, 0 failures
+PlaybackRulesTest: 18 checks passed
+LayoutRulesTest: 237 checks passed
+ShellPresentationTest: 796 checks passed
+PanelStateTest: 216 checks passed
+PlaybackOrderTest: 3909 assertions passed
+ArtworkRulesTest: 53 checks passed
+test_checked_in_output_and_cli_are_reproducible (test_core_strings.CoreStringsTest.test_checked_in_output_and_cli_are_reproducible) ... ok
+test_custom_source_root_and_reordered_json_are_supported (test_core_strings.CoreStringsTest.test_custom_source_root_and_reordered_json_are_supported) ... ok
+test_escaping_round_trips_without_xml_or_android_interpretation (test_core_strings.CoreStringsTest.test_escaping_round_trips_without_xml_or_android_interpretation) ... ok
+test_every_original_name_and_decoded_value_is_preserved (test_core_strings.CoreStringsTest.test_every_original_name_and_decoded_value_is_preserved) ... ok
+test_format_conversion_preserves_types_positions_and_percent_literals (test_core_strings.CoreStringsTest.test_format_conversion_preserves_types_positions_and_percent_literals) ... ok
+test_locale_keys_and_argument_types_are_compatible (test_core_strings.CoreStringsTest.test_locale_keys_and_argument_types_are_compatible) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.418s
+
+OK
+unchanged: /root/workspace/EdgeMusic-Android/app/src/main/res/values/core_strings.xml
+unchanged: /root/workspace/EdgeMusic-Android/app/src/main/res/values-en/core_strings.xml

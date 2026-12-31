@@ -1,0 +1,10 @@
+EdgeMusic-3.5.0-android.12-dev-debug.apk: verified certificate SHA256 b3056b9115c37822fcd9cf00883fd2422fe8a143eb9036421fd24be130e1f307
+app-debug.apk: verified certificate SHA256 b3056b9115c37822fcd9cf00883fd2422fe8a143eb9036421fd24be130e1f307
+package: name='zone.yby.edgemusic' versionCode='30005013' versionName='3.5.0-android.13-dev' platformBuildVersionName='14' platformBuildVersionCode='34' compileSdkVersion='34' compileSdkVersionCodename='14'
+app-debug.apk: SHA256 ab1d159c3b1598981ecb3fb20e3d70e9c6187ba7aa8f0eb9471799cc9f25ca8b
+CRC OK; all 3 dex scanned: artwork, preview, recovery, motion, lyrics, playback service present; no web login Activity. SparkUI license verified.
+package: name='zone.yby.edgemusic' versionCode='30005013' versionName='3.5.0-android.13-dev' platformBuildVersionName='14' platformBuildVersionCode='34' compileSdkVersion='34' compileSdkVersionCodename='14'
+app-release-unsigned.apk: SHA256 b9538f459a92ab14429e6483141b080d3f63a0b6e51327e65ac7daf610bdfa94
+CRC OK; all 1 dex scanned: artwork, preview, recovery, motion, lyrics, playback service present; no web login Activity. SparkUI license verified.
+281071 offline Java checks/assertions; 22 suites; 11 Python tests.
+ADB check: no devices attached; device and visual acceptance pending.
