@@ -2378,9 +2378,11 @@ public final class MainActivity extends Activity {
         TextView modeBtn = Ui.text(this, modeText(), 14, colors.foreground, false);
         modeBtn.setGravity(Gravity.CENTER); modeBtn.setOnClickListener(v -> { feedback(v); cycleMode(); });
         Ui.trim(modeBtn, 1); modeBtn.setMaxWidth(Ui.dp(this, 94));
-        modeBtn.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
+        modeBtn.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 4), 0);
         PlayerMotion.press(modeBtn, false, still());
-        controls.addView(modeBtn, Ui.lp(-2, Ui.dp(this, 32)));
+        // Equal outer cells keep the play button exactly on the row center, even when the
+        // mode label is longer than the queue icon.
+        controls.addView(modeBtn, Ui.lp(Ui.dp(this, 72), Ui.dp(this, 32)));
         PlayerColumn.gap(controls);
         View previous = iconButton("skip-back", getString(R.string.core_prev_song), true, v -> playRelative(-1));
         previous.setEnabled(!"sequence".equals(playMode) || currentIndex > 0); previous.setAlpha(previous.isEnabled() ? 1 : 0.5f);
@@ -2393,7 +2395,7 @@ public final class MainActivity extends Activity {
         next.setEnabled(!"sequence".equals(playMode) || currentIndex + 1 < queue.size()); next.setAlpha(next.isEnabled() ? 1 : 0.5f);
         controls.addView(next, Ui.lp(Ui.dp(this, 32), Ui.dp(this, 32)));
         PlayerColumn.gap(controls);
-        controls.addView(iconButton("list", getString(R.string.core_queue_title), true, v -> toggleQueue()), Ui.lp(Ui.dp(this, 32), Ui.dp(this, 32)));
+        controls.addView(iconButton("list", getString(R.string.core_queue_title), true, v -> toggleQueue()), Ui.lp(Ui.dp(this, 72), Ui.dp(this, 32)));
         PlayerColumn.buttons(content, controls, 398, 40);
         LinearLayout actions = Ui.row(this);
         PlayerColumn.gap(actions);

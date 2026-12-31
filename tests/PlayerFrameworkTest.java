@@ -92,6 +92,14 @@ public class PlayerFrameworkTest {
         assertEquals(paused ? .92f : 1,sleeve.getScaleX(),.001f);
         assertEquals(Math.round(sleeve.getWidth()*(record ? .65f : 1)),image.getWidth());
         assertEquals(Ui.dp(a,40),main.getHeight()); assertEquals(Ui.dp(a,36),tail.getHeight());
+        ViewGroup controls=((ViewGroup)main).getChildCount()>0 && ((ViewGroup)main).getChildAt(0) instanceof ViewGroup
+            ? (ViewGroup)((ViewGroup)main).getChildAt(0) : null;
+        assertNotNull(controls);
+        View play=find(controls,a.getString(R.string.core_pause_music));
+        if (play==null) play=find(controls,a.getString(R.string.core_play_music));
+        assertNotNull("应能找到主播放按钮",play);
+        assertEquals("主播放按钮应位于控制行水平中心",controls.getWidth()/2f,
+            play.getLeft()+play.getWidth()/2f,1f);
         assertEquals(pane.getHeight()-pane.getPaddingBottom(),tail.getBottom());
         assertTrue(art.getBottom()<main.getTop()); assertTrue(main.getBottom()<=tail.getTop());
         assertEquals(View.VISIBLE,((View)get(art,"fallback")).getVisibility());

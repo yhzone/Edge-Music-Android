@@ -1,0 +1,10 @@
+ROUND21 package verification
+2026-12-31T11:35:32Z
+-rw-rw----. 1 root root     585 Dec 31 19:35 EdgeMusic-3.5.0-android.20-dev-checksums.json
+-rw-rw----. 1 root root  694360 Dec 31 19:35 EdgeMusic-3.5.0-android.20-dev-debug.apk
+-rw-rw----. 1 root root 1336395 Dec 31 19:35 EdgeMusic-3.5.0-android.20-dev-source.zip
+1e4de2bb5ba45de07559b2f8e0362d3440008e8f72df5600456be76c7a531392  EdgeMusic-3.5.0-android.20-dev-debug.apk
+859b178830f45635eeefc36e08d28de3b05da916e40553eb6e458cdd366b17fb  EdgeMusic-3.5.0-android.20-dev-source.zip
+package: name='zone.yby.edgemusic' versionCode='30005020' versionName='3.5.0-android.20-dev' platformBuildVersionName='14' platformBuildVersionCode='34' compileSdkVersion='34' compileSdkVersionCodename='14'
+sdkVersion:'23'
+targetSdkVersion:'33'
