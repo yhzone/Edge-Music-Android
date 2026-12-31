@@ -63,6 +63,7 @@ final class StreamRequest {
     }
 
     static String reason(Exception e) {
+        if (e instanceof InterruptedException) return "CANCELLED";
         if (e instanceof javax.net.ssl.SSLException) return "TLS";
         if (e instanceof java.net.UnknownHostException) return "DNS";
         String code = NetEaseAuth.safeCode(e);

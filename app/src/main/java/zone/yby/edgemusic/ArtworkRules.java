@@ -30,9 +30,12 @@ public final class ArtworkRules {
 
     private ArtworkRules() { }
 
-    /** Matches MusicPage.artSize: neighbors consume 102dp only once the room is viable. */
+    /**
+     * Adjacent-cover thumbnails were removed from the player. Kept for source compatibility:
+     * the cover always uses the no-neighbor layout, regardless of the requested configuration.
+     */
     public static boolean showNeighbors(float widthDp, float heightDp, boolean configured) {
-        return configured && widthDp >= NEIGHBOR_MIN_WIDTH_DP && heightDp >= NEIGHBOR_MIN_HEIGHT_DP;
+        return false;
     }
 
     public static float artMargin(float widthDp, float heightDp, boolean neighbors) {
@@ -90,14 +93,9 @@ public final class ArtworkRules {
         return Math.max(0, widthDp - NEIGHBOR_ROW_MAX_DP) / 2f;
     }
 
-    /** Neighbor hit regions sit at the ends of a centered row, not at the viewport edges. */
+    /** No previous/next thumbnail hit regions remain; always returns 0. */
     public static int neighborStep(float xDp, float yDp, float widthDp, float heightDp,
                                    boolean configured, boolean hasPrevious, boolean hasNext) {
-        if (!showNeighbors(widthDp, heightDp, configured) || yDp < (heightDp - NEIGHBOR_HEIGHT_DP) / 2f ||
-                yDp > (heightDp + NEIGHBOR_HEIGHT_DP) / 2f) return 0;
-        float inset = neighborInset(widthDp);
-        if (xDp >= inset && xDp < inset + NEIGHBOR_WIDTH_DP) return hasPrevious ? -1 : 0;
-        if (xDp <= widthDp - inset && xDp > widthDp - inset - NEIGHBOR_WIDTH_DP) return hasNext ? 1 : 0;
         return 0;
     }
 
@@ -150,6 +148,41 @@ public final class ArtworkRules {
     public static boolean spin(boolean record, boolean requested, boolean paused,
                                boolean visible, boolean reduced) {
         return record && requested && !paused && visible && !reduced;
+    }
+
+    /**
+     * What changes when the bound cover URL or the square/disc style changes.
+     * Core keys DiscArt by URL: entering disc style always starts a fresh 0 degree rotation,
+     * while the square branch enters with SparkAnim.enter(player slow) when the same cover
+     * leaves disc style. A URL change keeps the original square-to-square outgoing image and
+     * lets the new picture trigger its own entrance.
+     */
+    public static final class Transition {
+        /** Disc rotation must restart at 0 degrees. */
+        public final boolean angleReset;
+        /** The old bitmap/label is no longer the current URL and must be dropped. */
+        public final boolean discardImage;
+        /** A visible square can hand its old bitmap to the outgoing layer. */
+        public final boolean outgoingSquare;
+        /** The same, already-loaded square must replay the slow entrance animation. */
+        public final boolean enterSquare;
+
+        private Transition(boolean angleReset, boolean discardImage, boolean outgoingSquare,
+                           boolean enterSquare) {
+            this.angleReset = angleReset;
+            this.discardImage = discardImage;
+            this.outgoingSquare = outgoingSquare;
+            this.enterSquare = enterSquare;
+        }
+    }
+
+    public static Transition transition(boolean sourceChanged, boolean oldRecord, boolean record,
+                                        boolean animate, boolean visible) {
+        boolean angleReset = sourceChanged || (!oldRecord && record);
+        boolean discardImage = sourceChanged;
+        boolean outgoingSquare = sourceChanged && !record && !oldRecord && animate && visible;
+        boolean enterSquare = !sourceChanged && oldRecord && !record && animate && visible;
+        return new Transition(angleReset, discardImage, outgoingSquare, enterSquare);
     }
 
     public static float rotationAngle(float startDegrees, long elapsedMs) {

@@ -187,7 +187,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService artWorker = Executors.newSingleThreadExecutor();
     private boolean foregroundVisible;
     private boolean recordArtwork;
-    private boolean neighbors = true;
+    private boolean neighbors = false;
     private boolean reduceMotion;
     private int artworkRadius = 24;
     private TextView durationLabel;
@@ -243,6 +243,7 @@ public final class MainActivity extends Activity {
     private double initialPlayerWidth;
     private boolean playerLeft;
     private boolean renderingSidePlayer;
+    private boolean suppressChromeEnter;
     private String renderedPane = "";
     private int renderGeneration;
     private final Map<String, Integer> paneOffsets = new HashMap<>();
@@ -257,7 +258,7 @@ public final class MainActivity extends Activity {
         queueStore = new QueueStore(getFilesDir());
         lyricFiles = new LyricFiles(getFilesDir());
         readState();
-        colors = new Palette("dark".equals(mode) || ("system".equals(mode) && isNight()), accent);
+        colors = new Palette(AppearanceRules.dark(mode, isNight()), accent);
         Ui.colors = colors;
         getWindow().setStatusBarColor(colors.canvas);
         getWindow().setNavigationBarColor(colors.canvas);
@@ -325,8 +326,8 @@ public final class MainActivity extends Activity {
         // .10 used the empty owner. Keep it for existing sessions only, until a new sign-in.
         directScope = prefs.getString("directScope", "");
         serviceScope = prefs.getString("serviceScope", "");
-        mode = prefs.getString("mode", "system");
-        accent = prefs.getString("accent", "blue");
+        mode = AppearanceRules.mode(prefs.getString("mode", "system"));
+        accent = AppearanceRules.accent(prefs.getString("accent", "blue"));
         level = prefs.getString("level", "exhigh");
         discoveryMode = prefs.getString("discoveryMode", "daily");
         matchCover = prefs.getBoolean("matchCover", false);
@@ -357,19 +358,30 @@ public final class MainActivity extends Activity {
             for (int i = 0; i < h.length(); i++) hearts.add(h.optString(i));
             history.addAll(Entry.fromArray(new JSONArray(prefs.getString("history", "[]"))));
             playlists.addAll(Entry.fromArray(new JSONArray(prefs.getString("playlists", "[]"))));
+            String ncmScope = cookie.isEmpty() ? null : directScope;
+            String omspScope = StreamRequest.connected(omspEndpoint, omspToken) ? serviceScope : null;
+            SessionScope.retainForScope(history, "netease", ncmScope);
+            SessionScope.retainForScope(history, "omsp", omspScope);
+            SessionScope.retainForScope(playlists, "netease", ncmScope);
+            SessionScope.retainForScope(playlists, "omsp", omspScope);
             localTracks.putAll(toMap(Entry.fromArray(new JSONArray(prefs.getString("localTracks", "[]")))));
             if (playlists.isEmpty()) playlists.add(defaultHearts());
         } catch (Exception e) { playlists.add(defaultHearts()); }
         restoreListening();
         QueueStore.Snapshot snapshot = queueStore.read();
         if (!snapshot.tracks.isEmpty()) {
-            queue.addAll(snapshot.tracks);
-            currentIndex = snapshot.index;
-            pendingSeekIndex = snapshot.index;
-            pendingSeekMs = snapshot.position;
-            if (currentIndex >= 0 && currentIndex < queue.size()) pendingSeekKey = queue.get(currentIndex).identity();
-            if ("loop".equals(snapshot.mode) || "single".equals(snapshot.mode) || "shuffle".equals(snapshot.mode)) playMode = snapshot.mode;
-            if ("shuffle".equals(playMode)) playbackOrder.restore(queue.size(), currentIndex, snapshot.order);
+            if (SessionScope.queueRestorable(snapshot.tracks, directScope, !cookie.isEmpty(),
+                    serviceScope, StreamRequest.connected(omspEndpoint, omspToken))) {
+                queue.addAll(snapshot.tracks);
+                currentIndex = snapshot.index;
+                pendingSeekIndex = snapshot.index;
+                pendingSeekMs = snapshot.position;
+                if (currentIndex >= 0 && currentIndex < queue.size()) pendingSeekKey = queue.get(currentIndex).identity();
+                if ("loop".equals(snapshot.mode) || "single".equals(snapshot.mode) || "shuffle".equals(snapshot.mode)) playMode = snapshot.mode;
+                if ("shuffle".equals(playMode)) playbackOrder.restore(queue.size(), currentIndex, snapshot.order);
+            } else {
+                queueStore.clear();
+            }
         }
     }
 
@@ -446,7 +458,7 @@ public final class MainActivity extends Activity {
         playerLeft = prefs.getBoolean("playerLeft", false);
         // The supplied portrait and split reference both use DiscArt. Respect any explicit choice.
         recordArtwork = prefs.getBoolean("recordArtwork", true);
-        neighbors = prefs.getBoolean("neighbors", true);
+        neighbors = false;
         reduceMotion = prefs.getBoolean("reduceMotion", false);
         haptic = prefs.getBoolean("haptic", false);
         particles = prefs.getBoolean("particles", true);
@@ -536,6 +548,7 @@ public final class MainActivity extends Activity {
             double w = (r - l) / density, h = (b - t) / density;
             if (w == viewportWidth && h == viewportHeight) return;
             viewportWidth = w; viewportHeight = h;
+            refreshBlur();
             main.removeCallbacks(sizeRenderer); main.post(sizeRenderer);
         });
         setContentView(windowLayer);
@@ -567,7 +580,12 @@ public final class MainActivity extends Activity {
         ShellPresentation next = ShellPresentation.derive(viewportWidth, viewportHeight, currentScreen, playerOrigin,
             expanded, queueOpen, currentTrack() != null);
         paneMotion.before(mainPane, presentation, next, still(), renderedPane, activeSettingsKey());
-        if (!still() && presentation != null && !next.settings && !next.isImmersive && !presentation.pane.equals(next.pane)) {
+        suppressChromeEnter = presentation != null && (presentation.settings || presentation.isImmersive)
+            && !next.settings && !next.isImmersive;
+        boolean paneChanged = presentation != null && !presentation.pane.equals(next.pane);
+        boolean barsRemoved = presentation != null && ((presentation.miniPlayer && !next.miniPlayer)
+            || (presentation.tabs && !next.tabs));
+        if (!still() && presentation != null && !next.settings && !next.isImmersive && (paneChanged || barsRemoved)) {
             paneMotion.leaveBars(root, presentation.miniPlayer && !next.miniPlayer ? miniBar : null,
                 presentation.tabs && !next.tabs ? navConstraint : null);
         }
@@ -735,7 +753,7 @@ public final class MainActivity extends Activity {
         }
         miniArt.setBackground(Ui.round(colors.coverMuted, 10, this));
         ((TextView)miniArt.getChildAt(0)).setTextColor(colors.accent);
-        if (!still() && !wasVisible) PlayerMotion.enter(miniBar, 10, 1);
+        if (!still() && !wasVisible && !suppressChromeEnter) PlayerMotion.enter(miniBar, 10, 1);
         LinearLayout info = Ui.column(this);
         info.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 8), 0);
         miniTitle = Ui.text(this, track.title, 16, colors.ink, false);
@@ -765,7 +783,8 @@ public final class MainActivity extends Activity {
     private void renderBottom() {
         bottomNav.removeAllViews();
         boolean topTab = presentation.tabs;
-        if (topTab && navConstraint.getVisibility() != View.VISIBLE && !still()) PlayerMotion.enter(navConstraint, 8, 1);
+        if (topTab && navConstraint.getVisibility() != View.VISIBLE && !still() && !suppressChromeEnter)
+            PlayerMotion.enter(navConstraint, 8, 1);
         navConstraint.setVisibility(topTab ? View.VISIBLE : View.GONE);
         if (!topTab) return;
         bottomNav.setBackground(Ui.round(colors.surface, 26, this));
@@ -962,9 +981,6 @@ public final class MainActivity extends Activity {
             panel.option(R.string.core_disc_style, 0, recordArtwork, v -> {
                 recordArtwork = !recordArtwork; prefs.edit().putBoolean("recordArtwork", recordArtwork).apply(); render();
             });
-            panel.option(R.string.core_art_neighbors, 0, neighbors, v -> {
-                neighbors = !neighbors; prefs.edit().putBoolean("neighbors", neighbors).apply(); render();
-            });
             panel.option(R.string.core_player_left, 0, playerLeft, v -> {
                 playerLeft = !playerLeft; prefs.edit().putBoolean("playerLeft", playerLeft).apply(); render();
             });
@@ -1059,22 +1075,22 @@ public final class MainActivity extends Activity {
 
     private void resetArtwork() {
         playerLeft = haptic = reduceMotion = recordArtwork = rhythm = matchCover = false;
-        neighbors = particles = true; playerSplit = LayoutRules.DEFAULT_SPLIT;
+        neighbors = false; particles = true; playerSplit = LayoutRules.DEFAULT_SPLIT;
         artworkRadius = 24; artBlur = 78; artOpacity = 16; particleCount = 48;
         prefs.edit().putBoolean("playerLeft",false).putFloat("playerSplit",(float)playerSplit)
-            .putBoolean("recordArtwork",false).putBoolean("neighbors",true).putBoolean("particles",true)
+            .putBoolean("recordArtwork",false).putBoolean("neighbors",false).putBoolean("particles",true)
             .putBoolean("reduceMotion",false).putBoolean("haptic",false).putInt("particlesCount",particleCount)
             .putInt("artworkRadius",artworkRadius).putInt("artBlur",artBlur).putInt("artOpacity",artOpacity).apply();
         accent = "blue"; refreshBlur(); setMode("system");
     }
 
     private void setMode(String m) {
-        mode = m; colors = new Palette("dark".equals(mode) || ("system".equals(mode) && isNight()), accent); Ui.colors = colors;
+        mode = AppearanceRules.mode(m); colors = new Palette(AppearanceRules.dark(mode, isNight()), accent); Ui.colors = colors;
         getWindow().setStatusBarColor(colors.canvas); getWindow().setNavigationBarColor(colors.canvas);
         saveState(); render();
     }
     private void setAccent(String a) {
-        accent = a; colors = new Palette("dark".equals(mode) || ("system".equals(mode) && isNight()), accent); Ui.colors = colors;
+        accent = AppearanceRules.accent(a); colors = new Palette(AppearanceRules.dark(mode, isNight()), accent); Ui.colors = colors;
         saveState(); render();
     }
     private void applyEq(int preset) {
@@ -1667,11 +1683,13 @@ public final class MainActivity extends Activity {
             row.setBackground(new android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(Palette.withAlpha(colors.accent, 41)),
                 new android.graphics.drawable.ColorDrawable(selected ? Palette.withAlpha(colors.accent, 23) : Color.TRANSPARENT), null));
+            int tone = settingsTone(key);
             FrameLayout media = new FrameLayout(this);
-            media.setBackground(Ui.round(colors.accentSoft, 11, this));
-            media.addView(new CoreIconView(this, options[i][1], colors.accent, 20),
-                new FrameLayout.LayoutParams(Ui.dp(this, 20), Ui.dp(this, 20), Gravity.CENTER));
-            LinearLayout.LayoutParams mediaParams = Ui.lp(Ui.dp(this, 36), Ui.dp(this, 36));
+            media.setBackground(Ui.outline(Palette.withAlpha(tone, colors.dark ? 0x26 : 0x1A),
+                Palette.withAlpha(tone, colors.dark ? 0x40 : 0x33), 8, this));
+            media.addView(new CoreIconView(this, options[i][1], tone, 16),
+                new FrameLayout.LayoutParams(Ui.dp(this, 16), Ui.dp(this, 16), Gravity.CENTER));
+            LinearLayout.LayoutParams mediaParams = Ui.lp(Ui.dp(this, 32), Ui.dp(this, 32));
             mediaParams.rightMargin = Ui.dp(this, 12); row.addView(media, mediaParams);
             LinearLayout texts = Ui.column(this);
             texts.addView(Ui.text(this, settingsTitle(key), 16, colors.ink, false));
@@ -1679,7 +1697,8 @@ public final class MainActivity extends Activity {
             row.addView(texts, Ui.weight());
             row.addView(new CoreIconView(this, "chevron-right", selected ? colors.accent : colors.muted, 17),
                 Ui.lp(Ui.dp(this, 17), Ui.dp(this, 17)));
-            row.setFocusable(true); row.setSelected(selected); row.setContentDescription(settingsTitle(key));
+            row.setFocusable(true); row.setSelected(selected);
+            row.setContentDescription(settingsTitle(key) + ("services".equals(key) ? "，" + getString(R.string.core_settings_source_detail) : ""));
             row.setOnClickListener(v -> openSettingsDetail(key)); group.addView(row, Ui.lp(-1, -2));
             if (i < options.length - 1) {
                 View line = new View(this); line.setBackgroundColor(Palette.withAlpha(colors.muted, 28));
@@ -1688,6 +1707,17 @@ public final class MainActivity extends Activity {
             }
         }
         content.addView(group, Ui.lp(-1, -2));
+    }
+
+    private int settingsTone(String key) {
+        switch (key) {
+            case "services": case "night": case "privacy": return colors.accent;
+            case "play": case "theme": return colors.chart2;
+            case "sound": case "lyrics": case "windows": return colors.chart4;
+            case "sleep": case "visual": case "sync": case "storage": return colors.chart1;
+            case "backup": case "about": return colors.chart3;
+            default: return colors.accent;
+        }
     }
 
     private View settingsRow(String title, String note, View.OnClickListener click) {
@@ -1730,13 +1760,13 @@ public final class MainActivity extends Activity {
                     int idx = mode.equals("light") ? 1 : mode.equals("dark") ? 2 : 0;
                     new AlertDialog.Builder(this).setTitle("外观").setSingleChoiceItems(modes, idx, (dd, w) -> {
                         mode = w == 1 ? "light" : w == 2 ? "dark" : "system";
-                        colors = new Palette("dark".equals(mode) || ("system".equals(mode) && isNight()), accent); Ui.colors = colors;
+                        colors = new Palette(AppearanceRules.dark(mode, isNight()), accent); Ui.colors = colors;
                         saveState(); render(); dd.dismiss();
                     }).show();
                 } else if (which == 1) {
                     int idx = 0; for (int i = 0; i < accentVals.length; i++) if (accentVals[i].equals(accent)) idx = i;
                     new AlertDialog.Builder(this).setTitle("主题色").setSingleChoiceItems(accents, idx, (dd, w) -> {
-                        accent = accentVals[w]; colors = new Palette("dark".equals(mode) || ("system".equals(mode) && isNight()), accent); Ui.colors = colors;
+                        accent = accentVals[w]; colors = new Palette(AppearanceRules.dark(mode, isNight()), accent); Ui.colors = colors;
                         saveState(); render(); dd.dismiss();
                     }).show();
                 } else {
@@ -1791,11 +1821,6 @@ public final class MainActivity extends Activity {
     }
 
     private void renderServices() {
-        LinearLayout head = Ui.row(this);
-        head.addView(Ui.ghost(this, "‹ 返回", v -> openSettings()), Ui.lp(-2, -2));
-        head.addView(Ui.title(this, "音乐服务", 21), Ui.weight());
-        content.addView(head);
-        content.addView(Ui.spacer(this, 10));
         LinearLayout omsp = Ui.card(this, 20);
         omsp.addView(Ui.title(this, "扫码登录 · OMSP", 18));
         omsp.addView(Ui.muted(this, "以下为第三方服务，会处理本次扫码授权。仅选择你信任的服务。", 13));
@@ -1866,6 +1891,8 @@ public final class MainActivity extends Activity {
         boolean direct = endpoint.isEmpty();
         String address = credential.isEmpty() ? "" : endpoint;
         String scope = java.util.UUID.randomUUID().toString();
+        String provider = direct ? "netease" : "omsp";
+        String previousScope = direct ? directScope : serviceScope;
         SharedPreferences.Editor edit = prefs.edit();
         edit.putString(direct ? "directScope" : "serviceScope", scope);
         if (direct) edit.putString("cookie", credential).putString("neteaseUid", id);
@@ -1877,7 +1904,8 @@ public final class MainActivity extends Activity {
                 .putString("omspEndpoint", omspEndpoint).putString("omspToken", omspToken).putString("omspUid", omspUid).apply();
             return false;
         }
-        boolean changedPlayer = currentTrack() != null && (direct ? "netease" : "omsp").equals(currentTrack().provider);
+        boolean staleQueue = SessionScope.invalidatesQueue(provider, previousScope, queue);
+        boolean changedPlayer = !staleQueue && currentTrack() != null && provider.equals(currentTrack().provider);
         if (changedPlayer) {
             releasePlayer(); PlaybackService.stop(this);
             artRevision++; artFrames = null; bitrate = 0; currentDuration = 0;
@@ -1893,6 +1921,14 @@ public final class MainActivity extends Activity {
         discoveryRequested = false; discoveryLoading = false; searching = false; loading = false;
         discoveryDaily.clear(); discoveryMix.clear(); discoverySongs.clear(); discoveryPicks.clear(); discoveryCharts.clear();
         currentList.clear(); detailFrames.clear();
+        List<Entry> staleHistory = SessionScope.retainForScope(history, provider, scope);
+        List<Entry> stalePlaylists = SessionScope.retainForScope(playlists, provider, scope);
+        for (Entry stale : staleHistory) listening.remove(stale.identity());
+        if (!staleHistory.isEmpty() || !stalePlaylists.isEmpty()) saveState();
+        if (staleQueue) {
+            clearQueue();
+            navigate("home");
+        }
         setStatus(credential.isEmpty() ? "已移除本机登录凭证" : getString(R.string.core_account_connected));
         render(); return true;
     }
@@ -1982,7 +2018,7 @@ public final class MainActivity extends Activity {
     private void renderQueue() {
         int index = queuePane == null ? -1 : queuePane.firstIndex();
         int offset = queuePane == null ? 0 : queuePane.firstOffset();
-        queuePane = new QueuePane(this, colors, queue, currentIndex, reduceMotion, new QueuePane.Actions() {
+        queuePane = new QueuePane(this, colors, queue, currentIndex, lyricStill, new QueuePane.Actions() {
             @Override public void close() { toggleQueue(); }
             @Override public void jump(Entry entry, int at) {
                 if (at >= 0 && at < queue.size() && queue.get(at).identity().equals(entry.identity())) playAt(at);
@@ -2061,8 +2097,7 @@ public final class MainActivity extends Activity {
             if (stagePane != null) stagePane.wake();
             if (pending || !availableSource(track)) { toggleHeart(track); return; }
             feedback(v);
-            if (!liked && particles && !still()) PlayerMotion.burst(windowLayer, v, colors.accent, particleCount, 104);
-            toggleHeart(track);
+            toggleHeart(track, v);
         });
         return heart;
     }
@@ -2738,13 +2773,15 @@ public final class MainActivity extends Activity {
         if (playerArtwork != null && playerArtwork.getParent() != null) playerArtwork.preview(source, image);
         showMini(source, image);
         final int blur = artBlur;
+        final float displayDp = backdropDisplayDp();
         artWorker.execute(() -> {
             final PlayerBackdrop.Frames frames;
-            try { frames = new PlayerBackdrop.Frames(source, image, blur); }
+            try { frames = new PlayerBackdrop.Frames(source, image, blur, displayDp); }
             catch (RuntimeException | OutOfMemoryError noImage) { return; }
             main.post(() -> {
                 if (!currentArt(track, source, ticket)) return;
                 if (blur != artBlur) { acceptArtwork(track, source, ticket, image); return; }
+                if (Math.abs(displayDp - backdropDisplayDp()) > .5f) { acceptArtwork(track, source, ticket, image); return; }
                 artProvider = track.provider; artOwner = track.owner;
                 artFrames = frames;
                 publishMetadata(); publishWidget();
@@ -2754,6 +2791,10 @@ public final class MainActivity extends Activity {
                 else paintBackdrop();
             });
         });
+    }
+
+    private float backdropDisplayDp() {
+        return (float)Math.max(viewportWidth, viewportHeight);
     }
 
     private void publishMetadata() {
@@ -2819,6 +2860,9 @@ public final class MainActivity extends Activity {
         playbackPhase = "failed";
         String reason = code.endsWith("_TRIAL") ? "仅提供试听" : code.endsWith("_NO_URL") ? "服务未返回地址"
             : code.endsWith("_SOURCE") || code.endsWith("_MISSING_SESSION") ? "请从当前服务重新选歌"
+            : code.endsWith("_JSON") ? "服务返回非 JSON"
+            : code.endsWith("_DETAIL") ? "服务返回格式不支持"
+            : code.endsWith("_CANCELLED") ? "已取消"
             : code.endsWith("_TIMEOUT") ? "超时，可重试" : "播放失败";
         playbackHint = code + " · " + reason;
         updateMediaState(false); publishWidget();
@@ -3408,6 +3452,10 @@ public final class MainActivity extends Activity {
     }
 
     private void toggleHeart(Entry track) {
+        toggleHeart(track, null);
+    }
+
+    private void toggleHeart(Entry track, View heart) {
         if (track == null) return;
         if (!availableSource(track)) { setStatus("来源已更换，请从当前服务重新选择"); return; }
         final String heartKey = track.identity();
@@ -3434,7 +3482,11 @@ public final class MainActivity extends Activity {
                 if (!success) {
                     setStatus(getString(R.string.core_heart_error) + (reason.isEmpty() ? "" : "（" + reason + "）"));
                 } else {
-                    if (wanted) hearts.add(heartKey); else hearts.remove(heartKey);
+                    if (wanted) {
+                        hearts.add(heartKey);
+                        if (particles && !reduceMotion && heart != null && heart.isShown())
+                            PlayerMotion.burst(windowLayer, heart, colors.accent, particleCount, 104);
+                    } else hearts.remove(heartKey);
                     saveState(); setStatus(getString(wanted ? R.string.core_heart_added : R.string.core_heart_removed));
                 }
                 publishWidget(); render();

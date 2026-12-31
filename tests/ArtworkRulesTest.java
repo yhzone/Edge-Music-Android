@@ -24,15 +24,15 @@ public final class ArtworkRulesTest {
     }
 
     private static void layout() {
-        eq("neighbors configured but narrow width", false,
+        eq("neighbors never shown even when configured", false,
                 ArtworkRules.showNeighbors(269.999f, 100, true));
-        eq("neighbors width boundary", true, ArtworkRules.showNeighbors(270, 100, true));
-        eq("neighbors height boundary", true, ArtworkRules.showNeighbors(270, 100, true));
+        eq("neighbors never shown at width boundary", false, ArtworkRules.showNeighbors(270, 100, true));
+        eq("neighbors never shown in large room", false, ArtworkRules.showNeighbors(1000, 1000, true));
         eq("neighbors disabled", false, ArtworkRules.showNeighbors(1000, 1000, false));
         eq("narrow margin", 16, ArtworkRules.artMargin(269, 300, true));
-        eq("neighbor margin", 102, ArtworkRules.artMargin(270, 100, true));
+        eq("wide margin also stays at no-neighbor 16", 16, ArtworkRules.artMargin(1000, 1000, true));
         eq("height remains source inset", 84, ArtworkRules.artSize(270, 100, true));
-        eq("neighbor width remains source inset", 168, ArtworkRules.artSize(270, 300, true));
+        eq("width uses only the 16dp no-neighbor margin", 254, ArtworkRules.artSize(270, 300, true));
         eq("small no-neighbor art", 184, ArtworkRules.artSize(200, 200, false));
         eq("max art cap", 392, ArtworkRules.artSize(1000, 1000, false));
         eq("positive guard", 1, ArtworkRules.artSize(0, 0, false));
@@ -53,7 +53,7 @@ public final class ArtworkRulesTest {
         eq("zero-height weight pass", 0, ArtworkRules.artPixels(1080, 0, 3, true));
         eq("zero-width pass", 0, ArtworkRules.artPixels(0, 1000, 3, false));
         eq("no overflow in a one-pixel slot", 1, ArtworkRules.artPixels(1055, 1, 3, false));
-        eq("portrait neighbors", 774, ArtworkRules.artPixels(1080, 945, 3, true));
+        eq("portrait ignores neighbor flag", 897, ArtworkRules.artPixels(1080, 945, 3, true));
         eq("portrait no neighbors", 897, ArtworkRules.artPixels(1080, 945, 3, false));
         eq("height-limited tight layout", 252, ArtworkRules.artPixels(810, 300, 3, true));
         eq("fractional dpi cap", 1029, ArtworkRules.artPixels(1500, 1500, 2.625f, false));
@@ -61,14 +61,15 @@ public final class ArtworkRulesTest {
         eq("same size switch back to square", 897, ArtworkRules.labelPixels(897, false));
         eq("disc on collapsed slot", 0, ArtworkRules.labelPixels(0, true));
         for (int w : new int[]{270, 271, 360, 493, 494, 503, 504, 505, 720, 1160}) {
-            float edge = (w - Math.min(w, 504)) / 2f;
-            eq("centered row " + w, edge, ArtworkRules.neighborInset(w));
-            eq("left " + w, -1, ArtworkRules.neighborStep(edge + 22, 250, w, 500, true, true, true));
-            eq("right " + w, 1, ArtworkRules.neighborStep(w - edge - 22, 250, w, 500, true, true, true));
-            eq("outside row " + w, 0, ArtworkRules.neighborStep(edge - .25f, 250, w, 500, true, true, true));
-            eq("left edge of sleeve stays clear " + w, true,
-                    (w - ArtworkRules.artSize(w, 500, true)) / 2f - edge >= 51);
-            eq("empty right neighbor " + w, 0, ArtworkRules.neighborStep(w - edge - 22, 250, w, 500, true, true, false));
+            float side = ArtworkRules.artSize(w, 500, true);
+            eq("neighbor flag ignored for art size " + w, ArtworkRules.artSize(w, 500, false), side);
+            eq("art fits slot " + w, true, side <= Math.min(w - 16, 500 - 16));
+            for (float x : new float[]{0, 10, 22, w / 2f, w - 22, w - 10, w - .25f}) {
+                eq("no left hit at " + x + " width " + w, 0,
+                        ArtworkRules.neighborStep(x, 250, w, 500, true, true, true));
+                eq("no right hit at " + x + " width " + w, 0,
+                        ArtworkRules.neighborStep(x, 250, w, 500, true, true, false));
+            }
         }
     }
 
@@ -103,12 +104,12 @@ public final class ArtworkRulesTest {
         eq("vertical not transport", "", ArtworkRules.swipeAction(0, -100));
         eq("diagonal not transport", "", ArtworkRules.swipeAction(40, 40));
         eq("NaN ignored", "", ArtworkRules.swipeAction(Float.NaN, 40));
-        eq("previous neighbor", -1, ArtworkRules.neighborStep(10, 100, 390, 200, true, true, true));
-        eq("next neighbor", 1, ArtworkRules.neighborStep(380, 100, 390, 200, true, true, true));
-        eq("neighbor dead zone", 0, ArtworkRules.neighborStep(100, 100, 390, 200, true, true, true));
-        eq("missing previous disabled", 0, ArtworkRules.neighborStep(10, 100, 390, 200, true, false, true));
-        eq("too short disables neighbor touch", 0, ArtworkRules.neighborStep(10, 50, 390, 99, true, true, true));
-        eq("vertical outside control", 0, ArtworkRules.neighborStep(10, 0, 390, 200, true, true, true));
+        eq("no previous thumbnail hit region", 0, ArtworkRules.neighborStep(10, 100, 390, 200, true, true, true));
+        eq("no next thumbnail hit region", 0, ArtworkRules.neighborStep(380, 100, 390, 200, true, true, true));
+        eq("no center hit region", 0, ArtworkRules.neighborStep(195, 100, 390, 200, true, true, true));
+        eq("no hit region when no next exists", 0, ArtworkRules.neighborStep(380, 100, 390, 200, true, true, false));
+        eq("no hit region when short", 0, ArtworkRules.neighborStep(10, 50, 390, 99, true, true, true));
+        eq("no hit region outside cover row", 0, ArtworkRules.neighborStep(10, 0, 390, 200, true, true, true));
     }
 
     private static void rotation() {
@@ -209,6 +210,85 @@ public final class ArtworkRulesTest {
         eq("cleared request", 0, b.request());
     }
 
+    private static void transitions() {
+        // Same cover: square -> disc restarts the disc at 0 degrees.
+        ArtworkRules.Transition toDisc = ArtworkRules.transition(false, false, true, true, true);
+        eq("same URL square to disc resets angle", true, toDisc.angleReset);
+        eq("same URL square to disc keeps image", false, toDisc.discardImage);
+        eq("same URL square to disc has no outgoing square", false, toDisc.outgoingSquare);
+        eq("same URL square to disc has no square entrance", false, toDisc.enterSquare);
+
+        // Same cover: disc -> square replays SparkAnim.enter(player slow) on the square.
+        ArtworkRules.Transition toSquare = ArtworkRules.transition(false, true, false, true, true);
+        eq("same URL disc to square keeps angle state", false, toSquare.angleReset);
+        eq("same URL disc to square keeps image", false, toSquare.discardImage);
+        eq("same URL disc to square has no outgoing square", false, toSquare.outgoingSquare);
+        eq("same URL disc to square needs entrance", true, toSquare.enterSquare);
+        eq("same URL disc to square hidden has no entrance", false,
+                ArtworkRules.transition(false, true, false, true, false).enterSquare);
+        eq("same URL disc to square reduced motion has no entrance", false,
+                ArtworkRules.transition(false, true, false, false, true).enterSquare);
+        eq("same URL disc to square reduced motion still keeps image", false,
+                ArtworkRules.transition(false, true, false, false, true).discardImage);
+
+        // Same cover and same style: no work at all.
+        ArtworkRules.Transition same = ArtworkRules.transition(false, false, false, true, true);
+        eq("same square stays put", false, same.angleReset || same.discardImage
+                || same.outgoingSquare || same.enterSquare);
+        ArtworkRules.Transition sameDisc = ArtworkRules.transition(false, true, true, true, true);
+        eq("same disc stays put", false, sameDisc.angleReset || sameDisc.discardImage
+                || sameDisc.outgoingSquare || sameDisc.enterSquare);
+        eq("same URL disc to square reduced motion has no angle reset", false,
+                ArtworkRules.transition(false, true, false, false, true).angleReset);
+        eq("same URL square to disc reduced motion still resets angle", true,
+                ArtworkRules.transition(false, false, true, false, true).angleReset);
+
+        // Different URL: the original square-to-square outgoing image and new-source path.
+        ArtworkRules.Transition newSquare = ArtworkRules.transition(true, false, false, true, true);
+        eq("new URL square to square resets angle", true, newSquare.angleReset);
+        eq("new URL square to square discards old image", true, newSquare.discardImage);
+        eq("new URL square to square sends old image out", true, newSquare.outgoingSquare);
+        eq("new URL square to square waits for picture entrance", false, newSquare.enterSquare);
+        eq("new URL square to square reduced motion has no outgoing", false,
+                ArtworkRules.transition(true, false, false, false, true).outgoingSquare);
+        eq("new URL square to square hidden has no outgoing", false,
+                ArtworkRules.transition(true, false, false, true, false).outgoingSquare);
+        eq("new URL square to square reduced motion still discards", true,
+                ArtworkRules.transition(true, false, false, false, true).discardImage);
+
+        ArtworkRules.Transition newDisc = ArtworkRules.transition(true, false, true, true, true);
+        eq("new URL square to disc resets angle", true, newDisc.angleReset);
+        eq("new URL square to disc discards old image", true, newDisc.discardImage);
+        eq("new URL square to disc has no outgoing square", false, newDisc.outgoingSquare);
+        eq("new URL square to disc has no same-cover entrance", false, newDisc.enterSquare);
+
+        ArtworkRules.Transition discToNewDisc = ArtworkRules.transition(true, true, true, true, true);
+        eq("new URL disc to disc resets angle like original", true, discToNewDisc.angleReset);
+        eq("new URL disc to disc discards old image", true, discToNewDisc.discardImage);
+        eq("new URL disc to disc has no square outgoing", false, discToNewDisc.outgoingSquare);
+        eq("new URL disc to disc has no same-cover entrance", false, discToNewDisc.enterSquare);
+
+        ArtworkRules.Transition discToNewSquare = ArtworkRules.transition(true, true, false, true, true);
+        eq("new URL disc to square resets angle", true, discToNewSquare.angleReset);
+        eq("new URL disc to square discards old image", true, discToNewSquare.discardImage);
+        eq("new URL disc to square has no disc outgoing square", false, discToNewSquare.outgoingSquare);
+        eq("new URL disc to square entrance comes from the new picture", false, discToNewSquare.enterSquare);
+
+        // Exhaustive gates over every combination.
+        for (int i = 0; i < 32; i++) {
+            boolean changed = (i & 1) != 0, oldDisc = (i & 2) != 0, disc = (i & 4) != 0;
+            boolean animate = (i & 8) != 0, visible = (i & 16) != 0;
+            ArtworkRules.Transition t = ArtworkRules.transition(changed, oldDisc, disc, animate, visible);
+            eq("angle reset gate " + i, changed || (!oldDisc && disc), t.angleReset);
+            eq("discard gate " + i, changed, t.discardImage);
+            eq("outgoing gate " + i, changed && !disc && !oldDisc && animate && visible,
+                    t.outgoingSquare);
+            eq("entrance gate " + i, !changed && oldDisc && !disc && animate && visible, t.enterSquare);
+            eq("outgoing and entrance exclusive " + i, false,
+                    t.outgoingSquare && t.enterSquare);
+        }
+    }
+
     public static void main(String[] args) {
         layout();
         recordGeometry();
@@ -216,6 +296,7 @@ public final class ArtworkRulesTest {
         rotation();
         binding();
         loading();
+        transitions();
         System.out.println("ArtworkRulesTest: " + checks + " checks passed");
     }
 }

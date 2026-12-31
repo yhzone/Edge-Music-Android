@@ -32,7 +32,8 @@ const resources = dir => Object.fromEntries(JSON.parse(read(`${core}/resources/$
 const app = {light: resources('base'), dark: resources('dark')};
 const coreKeys = ['canvas', 'surface', 'ink', 'muted', 'vinyl', 'groove'];
 const sparkKeys = ['background', 'foreground', 'card', 'muted', 'mutedForeground', 'secondary',
-  'secondaryForeground', 'border', 'input', 'primary', 'primaryForeground', 'ring'];
+  'secondaryForeground', 'border', 'input', 'primary', 'primaryForeground', 'ring',
+  'chart1', 'chart2', 'chart3', 'chart4'];
 const covers = {light: {red: 0x12, green: 0x34, blue: 0x56}, dark: {red: 0xfb, green: 0xcd, blue: 0x40}};
 const lines = read(samples).trim().split('\n');
 let i = 0;

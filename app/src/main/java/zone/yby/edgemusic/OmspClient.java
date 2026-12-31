@@ -1,7 +1,9 @@
 package zone.yby.edgemusic;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
+import org.json.JSONTokener;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -68,7 +70,12 @@ public final class OmspClient {
                     out.append(chunk, 0, n);
                 }
             }
-            JSONObject envelope = new JSONObject(out.toString());
+            JSONObject envelope;
+            try {
+                envelope = new JSONObject(out.toString());
+            } catch (JSONException invalid) {
+                throw new NetEaseAuth.Failure("INVALID_JSON");
+            }
             Object data = envelope.opt("data"), raw = envelope.opt("code");
             if (!(raw instanceof Number) || ((Number)raw).doubleValue() != 0 || envelope.isNull("data")) {
                 if ((raw instanceof Integer || raw instanceof Long) && ((Number)raw).longValue() != 0)
@@ -159,7 +166,109 @@ public final class OmspClient {
     }
 
     JSONObject detailRow(String id, String uid, String br) throws Exception {
-        return new JSONObject(request("/song/detail", fields("id", id, "uid", uid, "br", br), "GET"));
+        String data = request("/song/detail", fields("id", id, "uid", uid, "br", br), "GET");
+        return detailRow(data, id);
+    }
+
+    /**
+     * Accept the detail shapes observed behind OMSP: a row with meta, an array whose row matches
+     * the requested id (or its first object), a {songs:[...]} wrapper, nested {data:...}, and meta
+     * encoded as a JSON string. Invalid JSON and unsupported structures stay distinct failures.
+     */
+    static JSONObject detailRow(String data, String id) throws NetEaseAuth.Failure {
+        Object current = parseJson(data);
+        for (int depth = 0; depth < 8; depth++) {
+            if (current instanceof JSONArray) {
+                JSONObject row = selectDetail((JSONArray) current, id);
+                if (row == null) throw new NetEaseAuth.Failure("INVALID_DETAIL");
+                return normalizeDetail(row);
+            }
+            if (!(current instanceof JSONObject)) throw new NetEaseAuth.Failure("INVALID_DETAIL");
+            JSONObject object = (JSONObject) current;
+            if (object.has("meta")) return normalizeDetail(object);
+            if (object.has("url") || object.has("freeTrialInfo")) return object;
+            JSONArray songs = object.optJSONArray("songs");
+            if (songs != null) {
+                current = songs;
+                continue;
+            }
+            if (object.has("data")) {
+                Object nested = object.opt("data");
+                if (nested instanceof JSONObject || nested instanceof JSONArray) {
+                    current = nested;
+                    continue;
+                }
+            }
+            if (detailRowLike(object)) return object;
+            throw new NetEaseAuth.Failure("INVALID_DETAIL");
+        }
+        throw new NetEaseAuth.Failure("INVALID_DETAIL");
+    }
+
+    private static JSONObject selectDetail(JSONArray rows, String id) {
+        JSONObject first = null;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null) continue;
+            if (first == null) first = row;
+            if (id != null && !id.isEmpty() && id.equals(detailId(row))) return row;
+        }
+        return first;
+    }
+
+    private static String detailId(JSONObject row) {
+        String outer = row.optString("id", "").trim();
+        if (!outer.isEmpty()) return outer;
+        Object meta = row.opt("meta");
+        if (meta instanceof JSONObject) return ((JSONObject) meta).optString("id", "").trim();
+        if (meta instanceof String) {
+            try {
+                Object parsed = parseJson((String) meta);
+                if (parsed instanceof JSONObject) return ((JSONObject) parsed).optString("id", "").trim();
+            } catch (NetEaseAuth.Failure ignored) { }
+        }
+        return "";
+    }
+
+    private static boolean detailRowLike(JSONObject object) {
+        if (object.has("meta") || object.has("url") || object.has("freeTrialInfo")) return true;
+        for (String key : new String[]{"id", "cover", "coverImgUrl", "avatar", "picUrl", "img1v1Url",
+                "al", "album", "lyric", "br", "bitrate", "name", "title"}) {
+            if (object.has(key)) return true;
+        }
+        return false;
+    }
+
+    private static JSONObject normalizeDetail(JSONObject row) throws NetEaseAuth.Failure {
+        Object raw = row.opt("meta");
+        if (raw == null || raw == JSONObject.NULL || raw instanceof JSONObject) return row;
+        if (raw instanceof String) {
+            Object parsed = parseJson((String) raw);
+            if (!(parsed instanceof JSONObject)) throw new NetEaseAuth.Failure("INVALID_DETAIL");
+            try {
+                row.put("meta", parsed);
+            } catch (JSONException impossible) {
+                throw new NetEaseAuth.Failure("INVALID_DETAIL");
+            }
+            return row;
+        }
+        throw new NetEaseAuth.Failure("INVALID_DETAIL");
+    }
+
+    /** Strict JSON value parse: reject malformed text and the lenient bare-word strings JSONTokener accepts. */
+    private static Object parseJson(String text) throws NetEaseAuth.Failure {
+        if (text == null) throw new NetEaseAuth.Failure("INVALID_JSON");
+        String trimmed = text.trim();
+        if (trimmed.isEmpty()) throw new NetEaseAuth.Failure("INVALID_JSON");
+        try {
+            JSONTokener tokener = new JSONTokener(trimmed);
+            Object value = tokener.nextValue();
+            if (tokener.more()) throw new NetEaseAuth.Failure("INVALID_JSON");
+            if (value instanceof String && !trimmed.startsWith("\"")) throw new NetEaseAuth.Failure("INVALID_JSON");
+            return value;
+        } catch (JSONException invalid) {
+            throw new NetEaseAuth.Failure("INVALID_JSON");
+        }
     }
 
     static String detailCover(JSONObject row, String id) {
@@ -175,8 +284,8 @@ public final class OmspClient {
 
     /** Artwork-only lookup: no bitrate or stream metadata is needed. */
     public String artwork(String id, String uid) throws Exception {
-        JSONObject row = new JSONObject(request("/song/detail", fields("id", id, "uid", uid), "GET"));
-        return detailCover(row, id);
+        String data = request("/song/detail", fields("id", id, "uid", uid), "GET");
+        return detailCover(detailRow(data, id), id);
     }
 
     public void favorite(String id, boolean liked) throws Exception {

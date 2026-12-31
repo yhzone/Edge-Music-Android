@@ -1,6 +1,6 @@
 # 云享社 3.5 Android 移植
 
-[![Release](https://img.shields.io/badge/release-3.5.0--android.14--dev-blue)](https://github.com/yhzone/Edge-Music-Android/releases)
+[![Release](https://img.shields.io/badge/release-3.5.0--android.15--dev-blue)](https://github.com/yhzone/Edge-Music-Android/releases)
 [![Android](https://img.shields.io/badge/Android-6.0%2B-3ddc84)](https://developer.android.com)
 [![Java](https://img.shields.io/badge/Java-17-orange)](https://openjdk.org)
 [![Status](https://img.shields.io/badge/status-development-yellow)](CHANGELOG.md)
@@ -14,7 +14,7 @@
 - [下载最新开发版](https://github.com/yhzone/Edge-Music-Android/releases)
 - [版本变更](CHANGELOG.md)
 - [逐页差异审计](PARITY-AUDIT.md)
-- [.14 实拍回归清单](ROUND15-VERIFICATION.md)
+- [.15 回归清单](ROUND16-VERIFICATION.md)
 - [贡献与反馈](CONTRIBUTING.md)
 - [安全说明](SECURITY.md)
 - [上游项目](https://github.com/Edge-Music/Core)
@@ -23,15 +23,15 @@
 
 | 项目 | 状态 |
 | --- | --- |
-| 版本 | `3.5.0-android.14-dev` / `30005014` |
+| 版本 | `3.5.0-android.15-dev` / `30005015` |
 | 最低系统 | Android 6.0（API 23） |
 | 编译 / 目标 | compileSdk 34 / targetSdk 33 |
 | 播放器 | 封面、唱片/方图、歌词、进度、两排播控 |
 | 主题 | 明暗、8 组强调色、封面取色、可恢复设置 |
 | 宽屏 | 左侧歌词 + 右侧独立播放器卡片 |
-| 真机验收 | 待同条件截图和录屏复验，见[验收清单](ROUND15-VERIFICATION.md) |
+| 真机验收 | 待同条件截图和录屏复验，见[验收清单](ROUND16-VERIFICATION.md) |
 
-当前源码为 **`3.5.0-android.14-dev` / `30005014`**，见[构建配置](<app/build.gradle#L9-L20>)。双端视觉和动效仍未验收；[逐页审计](<PARITY-AUDIT.md>)按版本保留历史，不把旧结论当成当前能力。
+当前源码为 **`3.5.0-android.15-dev` / `30005015`**，见[构建配置](<app/build.gradle#L9-L20>)。双端视觉和动效仍未验收；[逐页审计](<PARITY-AUDIT.md>)按版本保留历史，不把旧结论当成当前能力。
 
 ## 下载与安装
 
@@ -51,6 +51,19 @@ export ANDROID_HOME=/usr/lib/android-sdk
 ```
 
 本仓库的 [`gradle.properties`](gradle.properties) 为当前 arm64/proot 设备配置了 `android.aapt2FromMavenOverride=/usr/bin/aapt2`。普通开发机如果不需要这个覆盖，请删除该行，或在命令行传入适合本机 SDK 的路径；不要直接复用本机 Ubuntu 的可执行文件路径。
+
+## .15-dev：OMSP 播放与播放器细节修复
+
+用户反馈 `OMSP_URL_RESPONSE`、重新登录后 `OMSP_URL_SOURCE`，以及封面两侧出现上一首/下一首小封面。本版据此修复：
+
+- `/song/detail` 兼容对象、数组、`{songs:[...]}`、嵌套 `{data:...}` 和字符串 `meta`；非法 JSON/结构分别显示 `OMSP_URL_JSON`、`OMSP_URL_DETAIL`，不再吞成笼统的 `OMSP_URL_RESPONSE`。
+- 登录生成新 scope 时，按 Core `MusicModel.changed` 清理旧 scope 队列、历史和歌单；启动恢复队列时拒绝包含失效远程 scope 的快照，保留本地条目。
+- 播放器封面不再显示上一首/下一首小封面，封面统一使用无邻居的 16dp 边距；设置页移除相邻封面开关。
+- 主题开关补齐 SparkUI `chart1-4` 分组色、暗色轨道/拇指和可访问性；服务页去掉重复返回/标题；设置菜单图标改为 32/16dp 分组色块。
+- 动效对齐：shared-axis 无快照时的进入透明度分段、沉浸舞台/时钟 150ms 退出、按压瞬时缩放、背景渐变不参与淡入淡出、背景模糊按实际显示尺寸计算。
+- 收藏粒子改为服务确认成功后才播放；队列定位动画跟随歌词 `still` 开关；旧 `auto`/未知外观值规范化为 Core 的 `system`/`blue`。
+
+仍需真机复验 OMSP 实际响应、重新登录后的旧队列清理和双端动效。详见[.15 回归清单](ROUND16-VERIFICATION.md)。
 
 ## .14-dev：按实拍布局修复播放器
 
@@ -204,6 +217,8 @@ sh tests/run-layout-tests.sh
 sh tests/run-shell-tests.sh
 sh tests/run-order-tests.sh
 sh tests/run-artwork-tests.sh
+sh tests/run-appearance-tests.sh
+sh tests/run-player-effects-tests.sh
 sh tests/run-lyrics-tests.sh
 sh tests/run-lyric-sources-tests.sh
 sh tests/run-sweep-tests.sh

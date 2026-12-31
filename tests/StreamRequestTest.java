@@ -61,6 +61,9 @@ public final class StreamRequestTest {
         check(StreamRequest.reason(new IOException("sensitive")).equals("NETWORK"));
         check(StreamRequest.reason(new SocketTimeoutException("sensitive")).equals("TIMEOUT"));
         check(StreamRequest.reason(new UnknownHostException("sensitive")).equals("DNS"));
+        check(StreamRequest.reason(new InterruptedException("sensitive")).equals("CANCELLED"));
+        check(StreamRequest.reason(new NetEaseAuth.Failure("INVALID_JSON")).equals("JSON"));
+        check(StreamRequest.reason(new NetEaseAuth.Failure("INVALID_DETAIL")).equals("DETAIL"));
         check(StreamRequest.reason(new Exception("sensitive")).equals("RESPONSE"));
         System.out.println("StreamRequestTest: " + checks + " checks passed");
     }

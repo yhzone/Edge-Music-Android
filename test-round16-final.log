@@ -1,0 +1,93 @@
+ROUND16 regression
+2026-12-31T09:31:43Z
+== tests/player-framework.sh ==
+JUnit version 4.13.2
+.1076x2375 @2.862 wide=false disc=true paused=true pane=962x2181 art=940x1531 sleeve=894 label=581 controls=1918..2033 actions=2067..2170
+1076x2375 @2.862 wide=false disc=false paused=false pane=962x2181 art=940x1531 sleeve=894 label=894 controls=1918..2033 actions=2067..2170
+.1440x680 @2.000 wide=true disc=false paused=false pane=634x640 art=578x120 sleeve=88 label=88 controls=452..532 actions=540..612
+..1920x1220 @2.000 wide=true disc=true paused=true pane=872x1180 art=816x588 sleeve=556 label=361 controls=976..1056 actions=1080..1152
+..1264x1668 @2.750 wide=false disc=true paused=true pane=1154x1481 art=1132x855 sleeve=811 label=527 controls=1228..1338 actions=1371..1470
+.
+Time: 18.649
+
+OK (7 tests)
+
+== tests/run-appearance-tests.sh ==
+AppearanceRulesTest: mode/accent normalization and dark selection passed
+== tests/run-artwork-tests.sh ==
+ArtworkRulesTest: 526 checks passed
+== tests/run-cover-tests.sh ==
+CoverTest: 180 checks passed; synthetic transport, no sockets
+== tests/run-dynamics-tests.sh ==
+PcmDynamicsTest: 1343 checks passed
+Core Dynamics differential: 432 numeric scenarios, 29376 pulse/band probes matched (original Core type erasure)
+(node:22314) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+== tests/run-follow-tests.sh ==
+LyricFollowTest: 4095 checks passed
+== tests/run-layout-tests.sh ==
+LayoutRulesTest: 237 checks passed
+== tests/run-listening-tests.sh ==
+ListeningLedgerTest: 330 assertions passed
+== tests/run-lyric-document-tests.sh ==
+LyricDocumentTest: 84 assertions passed
+Core LyricDocument differential: 150 invented decode/encode cases matched (original cleanLyrics + Lyrics)
+== tests/run-lyric-sources-tests.sh ==
+LyricSourcesTest: 148 checks passed
+== tests/run-lyrics-tests.sh ==
+LyricParserTest: 232 assertions passed
+Core Lyrics differential: 483 invented cases, 6519 position probes matched (Node built-in type erasure)
+== tests/run-netease-auth-tests.sh ==
+NetEaseAuthTest: 215 checks passed
+== tests/run-official-login-tests.sh ==
+OfficialLoginPolicyTest: 49 checks passed
+== tests/run-order-tests.sh ==
+PlaybackOrderTest: 3909 assertions passed
+== tests/run-palette-tokens-tests.sh ==
+Palette: 8 accents x 2 modes x preset/cover/reset, fallback and alpha passed
+Core + SparkUI v1.3.0 differential: 48 states x 22 ARGB tokens matched
+(node:24078) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+== tests/run-pcm-clock-tests.sh ==
+PcmClockTest: 240493 checks passed
+== tests/run-pcm-frames-tests.sh ==
+PcmFramesTest: 20144 checks passed
+== tests/run-playback-tests.sh ==
+PlaybackRulesTest: 18 checks passed
+== tests/run-player-effects-tests.sh ==
+PlayerEffectRulesTest: 441 checks passed
+== tests/run-player-visuals-tests.sh ==
+PlayerVisualsTest: 4771 checks passed
+SparkUI v1.3.0 differential: speed/curve tokens, 201 axis samples per direction, 1900 particle states matched
+(node:24533) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+Core Palette differential: 2048 color pairs, light/dark matched (original type-erased Core)
+(node:24542) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+== tests/run-qr-attempt-tests.sh ==
+QrAttemptTest: 753 checks passed
+== tests/run-recommendation-tests.sh ==
+RecommendationTest: 33 cases, 215 assertions, 0 failures
+== tests/run-shell-tests.sh ==
+ShellPresentationTest: 796 checks passed
+PanelStateTest: 216 checks passed
+== tests/run-slider-tests.sh ==
+SliderRulesTest: 8413 checks passed
+SparkUI SSlider differential: 5600 horizontal integer position and snap samples matched
+(node:24893) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+== tests/run-stream-tests.sh ==
+StreamRequestTest: 172 checks passed
+StreamTransportTest: 310 checks passed; 31 synthetic responses, no sockets
+== tests/run-sweep-tests.sh ==
+SweepTimingTest: 2229 checks passed
+== tests/run-web-load-tests.sh ==
+OfficialPageLoadTest: 61 checks passed
+== python unittest ==
+...........
+----------------------------------------------------------------------
+Ran 11 tests in 1.938s
+
+OK
+unchanged: /root/workspace/EdgeMusic-Android/app/src/main/res/values/core_strings.xml
+unchanged: /root/workspace/EdgeMusic-Android/app/src/main/res/values-en/core_strings.xml

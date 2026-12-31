@@ -18,17 +18,17 @@ final class PlayerMotion {
     private ValueAnimator chrome;
     private int direction, detailOffset;
     private float scaleFrom = 1, rise;
-    private boolean showingLayer;
+    private boolean showingLayer, immersiveLeave;
 
     static void press(View button, boolean square, boolean reduced) {
         if (reduced) return;
         android.animation.StateListAnimator states = new android.animation.StateListAnimator();
         for (boolean pressed : new boolean[]{true, false}) {
-            float scale = pressed ? (square ? .94f : .97f) : 1;
+            float scale = pressed ? PlayerEffectRules.pressScale(square) : 1;
             android.animation.ObjectAnimator animator = android.animation.ObjectAnimator.ofPropertyValuesHolder(button,
                 android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X, scale),
                 android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y, scale));
-            animator.setInterpolator(EASE); animator.setDuration(MotionRules.FAST);
+            animator.setInterpolator(EASE); animator.setDuration(PlayerEffectRules.pressDuration(reduced));
             states.addState(pressed ? new int[]{android.R.attr.state_enabled, android.R.attr.state_pressed} : new int[0], animator);
         }
         button.setStateListAnimator(states);
@@ -36,9 +36,25 @@ final class PlayerMotion {
 
     private void clearSnapshot() {
         if (snapshot != null) {
-            overlayHost.getOverlay().remove(snapshot); snapshot.setBackground(null);
+            if (overlayHost != null) overlayHost.getOverlay().remove(snapshot);
+            snapshot.setBackground(null);
             snapshot = null; overlayHost = null;
         }
+    }
+    // A software snapshot is optional on hardware-only content. The caller only records the
+    // non-editable outgoing pane, never a form that could keep stale input interactive.
+    private void capture(ViewGroup pane) {
+        snapshot = null; overlayHost = null;
+        int w = pane.getWidth(), h = pane.getHeight();
+        if (w <= 0 || h <= 0 || !pane.isShown()) return;
+        try {
+            float scale = Math.min(1f, 880f / Math.max(w, h));
+            Bitmap image = Bitmap.createBitmap(Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)), Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(image); c.scale(scale, scale); pane.draw(c);
+            overlayHost = (ViewGroup)pane.getParent();
+            snapshot = new View(pane.getContext()); snapshot.layout(pane.getLeft(), pane.getTop(), pane.getRight(), pane.getBottom());
+            snapshot.setBackground(new BitmapDrawable(pane.getResources(), image));
+        } catch (RuntimeException | OutOfMemoryError unsupported) { snapshot = null; overlayHost = null; }
     }
     void stop(ViewGroup pane) {
         if (chrome != null) chrome.cancel();
@@ -46,7 +62,7 @@ final class PlayerMotion {
         clearSnapshot();
         pane.animate().cancel(); pane.setAlpha(1); pane.setTranslationX(0); pane.setTranslationY(0);
         pane.setScaleX(1); pane.setScaleY(1); pane.setClipBounds(null);
-        direction = detailOffset = 0; showingLayer = false;
+        direction = detailOffset = 0; showingLayer = false; immersiveLeave = false;
     }
     // PageMotion's asymmetric leave for the two bottom bars. Only these non-editable
     // controls are recorded; the underlying pane can immediately use its new dimensions.
@@ -76,7 +92,7 @@ final class PlayerMotion {
         chrome.start();
     }
     void before(ViewGroup pane, ShellPresentation old, ShellPresentation next, boolean reduced, String rendered, String section) {
-        direction = detailOffset = 0; showingLayer = false;
+        direction = detailOffset = 0; showingLayer = false; immersiveLeave = false;
         boolean changeSection = old != null && old.settings && next.settings
             && !rendered.equals(next.pane + ":" + section);
         if (!reduced && old != null && old.pane.equals(next.pane) && !changeSection) return;
@@ -85,6 +101,13 @@ final class PlayerMotion {
         if (changeSection) {
             // PageMotion.detailMotion enter only: do not snapshot or keep old account forms.
             if (next.settingsWide || !"settings".equals(next.pane)) detailOffset = next.settingsWide ? 10 : 24;
+            return;
+        }
+        if (old.isImmersive && !next.isImmersive) {
+            // Stage/clock leave with only the old pane's opacity, never a transform. The new page
+            // renders immediately; a missing snapshot simply skips this short exit.
+            capture(pane);
+            immersiveLeave = snapshot != null;
             return;
         }
         if (next.isImmersive || (next.settings && !old.settings)) {
@@ -97,16 +120,28 @@ final class PlayerMotion {
         int w = pane.getWidth(), h = pane.getHeight();
         if (direction == 0 || w <= 0 || h <= 0 || !pane.isShown()) { direction = 0; return; }
         // Limit transient storage even on tablets. A software snapshot is optional on hardware-only content.
-        try {
-            float scale = Math.min(1f, 880f / Math.max(w, h));
-            Bitmap image = Bitmap.createBitmap(Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)), Bitmap.Config.ARGB_8888);
-            Canvas c = new Canvas(image); c.scale(scale, scale); pane.draw(c);
-            overlayHost = (ViewGroup)pane.getParent();
-            snapshot = new View(pane.getContext()); snapshot.layout(pane.getLeft(), pane.getTop(), pane.getRight(), pane.getBottom());
-            snapshot.setBackground(new BitmapDrawable(pane.getResources(), image));
-        } catch (RuntimeException | OutOfMemoryError unsupported) { snapshot = null; }
+        capture(pane);
     }
     void after(ViewGroup pane) {
+        if (immersiveLeave) {
+            immersiveLeave = false;
+            if (snapshot == null || overlayHost == null) { clearSnapshot(); return; }
+            try { overlayHost.getOverlay().add(snapshot); }
+            catch (RuntimeException unsupported) { clearSnapshot(); return; }
+            snapshot.setAlpha(1);
+            axis = ValueAnimator.ofFloat(1, 0);
+            axis.setDuration(MotionRules.FAST);
+            axis.setInterpolator(EASE);
+            axis.addUpdateListener(a -> snapshot.setAlpha((float)a.getAnimatedValue()));
+            axis.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator a) {
+                    if (a != axis) return;
+                    clearSnapshot(); axis = null;
+                }
+            });
+            axis.start();
+            return;
+        }
         if (detailOffset != 0) {
             pane.setTranslationX(Ui.dp(pane.getContext(), detailOffset)); pane.setAlpha(0);
             pane.animate().alpha(1).translationX(0).setDuration(MotionRules.NORMAL).setInterpolator(EASE).start();
@@ -125,7 +160,7 @@ final class PlayerMotion {
         axis.addUpdateListener(a -> {
             float t = a.getAnimatedFraction(), travel = EASE.getInterpolation(t);
             slide(pane, shift * (1 - travel), clip);
-            pane.setAlpha(EASE.getInterpolation(fading ? MotionRules.segment(t, true) : t));
+            pane.setAlpha(EASE.getInterpolation(PlayerEffectRules.axisEnterAlpha(t)));
             if (snapshot != null) {
                 slide(snapshot, -shift * travel, clip);
                 snapshot.setAlpha(1 - EASE.getInterpolation(MotionRules.segment(t, false)));

@@ -31,7 +31,10 @@ public final class PaletteTokensTest {
         String accent = hex(p.accent, p.primaryForeground, p.ring);
         check(id, accent, primary);
         check(id, hex(p.accentSoft), (p.dark ? "26" : "1A") + primary.substring(2, 8));
-        out.println(id + " " + core + " " + neutral + " " + accent);
+        String charts = hex(p.chart1, p.chart2, p.chart3, p.chart4);
+        check(id, charts, p.dark ? "FF1447E6 FF00BC7D FFFD9A00 FFAD46FF"
+                                 : "FFF54900 FF009689 FF104E64 FFFFBA00");
+        out.println(id + " " + core + " " + neutral + " " + accent + " " + charts);
     }
 
     private static void test(PrintWriter out, String name, String light, String dark) {
@@ -69,6 +72,8 @@ public final class PaletteTokensTest {
         p.applyAccent("green", 0);
         check("switch", hex(p.accent, p.primaryForeground), "FF00C950 FF032E15");
         check("alpha", hex(Palette.withAlpha(0x12345678, 0)), "00345678");
+        check("alpha-multiply", hex(Palette.alpha(0x26FFFFFF, .8)), "1EFFFFFF");
+        check("alpha-clamp", hex(Palette.alpha(0x80FFFFFF, 2)), "FFFFFFFF");
         System.out.println("Palette: 8 accents x 2 modes x preset/cover/reset, fallback and alpha passed");
     }
 }

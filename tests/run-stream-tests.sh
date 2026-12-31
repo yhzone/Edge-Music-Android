@@ -14,5 +14,5 @@ java -cp "$OUT" zone.yby.edgemusic.StreamRequestTest
 JSON=${ANDROID_JSON_JAR:-/usr/share/java/com.android.json.jar}
 if [ ! -r "$JSON" ]; then JSON="$ROOT/../.tools/android-json-test/extracted/usr/share/java/com.android.json.jar"; fi
 if [ ! -r "$JSON" ]; then echo 'StreamTransportTest needs libandroid-json-java (set ANDROID_JSON_JAR)' >&2; exit 1; fi
-javac --release 8 -encoding UTF-8 -cp "$OUT:$JSON" -d "$OUT" "$SRC/Entry.java" "$SRC/CoverSource.java" "$SRC/ArtworkRecovery.java" "$SRC/OmspClient.java" "$SRC/NetEaseClient.java" "$SRC/StreamResolver.java" "$ROOT/tests/StreamTransportTest.java"
+javac --release 8 -encoding UTF-8 -cp "$OUT:$JSON" -d "$OUT" "$SRC/Entry.java" "$SRC/CoverSource.java" "$SRC/ArtworkRecovery.java" "$SRC/OmspClient.java" "$SRC/NetEaseClient.java" "$SRC/StreamResolver.java" "$SRC/SessionScope.java" "$ROOT/tests/StreamTransportTest.java"
 java -cp "$OUT:$JSON" zone.yby.edgemusic.StreamTransportTest

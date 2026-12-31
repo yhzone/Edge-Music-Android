@@ -4,7 +4,6 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
@@ -24,7 +23,11 @@ import android.widget.ImageView;
 
 import java.lang.ref.WeakReference;
 
-/** MusicPage.sleeve and its two neighbors. Keep this instance across player shell rebuilds. */
+/**
+ * MusicPage.sleeve. Keep this instance across player shell rebuilds.
+ * There are no previous/next thumbnail views around the cover: the old constructor and bind
+ * parameters are retained only so callers do not need to change.
+ */
 public final class PlayerArtwork extends FrameLayout {
     public interface Actions {
         void step(int delta);
@@ -42,7 +45,6 @@ public final class PlayerArtwork extends FrameLayout {
     private final Sleeve sleeve;
     private final FrameLayout label;
     private final ImageView picture, outgoing;
-    private final Neighbor previousButton, nextButton;
     private final float density;
     private final Rect visibleRect = new Rect();
     private final ViewTreeObserver.OnScrollChangedListener scrollListener = this::syncMotion;
@@ -54,7 +56,7 @@ public final class PlayerArtwork extends FrameLayout {
     private Bitmap currentImage;
     private CoreIconView fallback;
     private int radiusDp, fallbackColor;
-    private boolean neighbors, record, paused, reduced, requestedRunning, attached;
+    private boolean record, paused, reduced, requestedRunning, attached;
     private boolean enterPending, scalePending, retried;
     private float angle;
     private ValueAnimator motor;
@@ -67,9 +69,6 @@ public final class PlayerArtwork extends FrameLayout {
         density = getResources().getDisplayMetrics().density;
         setClipChildren(false);
         setClipToPadding(false);
-        previousButton = new Neighbor(-1);
-        nextButton = new Neighbor(1);
-        addView(previousButton); addView(nextButton);
         sleeve = new Sleeve(context);
         sleeve.setFocusable(true);
         sleeve.setOnClickListener(v -> actions.lyrics());
@@ -111,7 +110,10 @@ public final class PlayerArtwork extends FrameLayout {
         return view;
     }
 
-    /** The owner supplies the actual paused phase, not simply !isPlaying (loading is full size). */
+    /**
+     * The owner supplies the actual paused phase, not simply !isPlaying (loading is full size).
+     * previous/next/showNeighbors are ignored: adjacent-cover thumbnails are no longer shown.
+     */
     public void bind(Palette colors, Entry track, Entry previous, Entry next, boolean showNeighbors,
                      boolean disc, int radius, boolean isPaused, boolean reduceMotion) {
         if (colors == null) throw new IllegalArgumentException("Palette required");
@@ -123,9 +125,6 @@ public final class PlayerArtwork extends FrameLayout {
         paused = isPaused;
         reduced = reduceMotion;
         radiusDp = radius >= 0 && radius <= 64 ? radius : 24;
-        neighbors = showNeighbors;
-        previousButton.bind(track == null ? null : previous);
-        nextButton.bind(track == null ? null : next);
         sleeve.setContentDescription(track == null ? "" : track.title);
         if (fallback == null || fallbackColor != colors.accent) {
             if (fallback != null) label.removeView(fallback);
@@ -145,14 +144,16 @@ public final class PlayerArtwork extends FrameLayout {
             removeCallbacks(retry);
             retried = false;
             stopMotor();
-            if (newSource) angle = 0;
+            ArtworkRules.Transition transition =
+                    ArtworkRules.transition(newSource, oldDisc, record, animate, isShown());
+            if (transition.angleReset) angle = 0;
             label.setRotation(record ? angle : 0);
             // Only a visible square can become the outgoing layer. Never promote an
             // intermediate, not-yet-drawn cover when multiple skips arrive together.
-            Bitmap old = newSource && !source.isEmpty() && !record && !oldDisc && animate && isShown()
+            Bitmap old = transition.outgoingSquare && !source.isEmpty()
                     && label.getAlpha() >= .5f ? currentImage : null;
             finishEntrance();
-            if (newSource) {
+            if (transition.discardImage) {
                 currentImage = null;
                 picture.setImageDrawable(null);
                 fallback.setVisibility(VISIBLE);
@@ -163,6 +164,12 @@ public final class PlayerArtwork extends FrameLayout {
                 outgoing.setVisibility(VISIBLE);
                 label.setAlpha(0f);
                 postDelayed(expireOutgoing, OLD_IMAGE_LIMIT_MS);
+            }
+            // Leaving disc style for the same, already-loaded cover produces no new load,
+            // so showPicture cannot start the square entrance. Replay it here instead.
+            if (transition.enterSquare && currentImage != null) {
+                enterPending = true;
+                transform(label, 0);
             }
             sleeve.requestLayout();
         }
@@ -274,12 +281,8 @@ public final class PlayerArtwork extends FrameLayout {
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         int w = MeasureSpec.getSize(widthSpec), h = MeasureSpec.getSize(heightSpec);
         setMeasuredDimension(w, h);
-        int side = ArtworkRules.artPixels(w, h, density, neighbors);
+        int side = ArtworkRules.artPixels(w, h, density, false);
         sleeve.measure(exact(side), exact(side));
-        int width = exact(dp(ArtworkRules.NEIGHBOR_WIDTH_DP));
-        int height = exact(dp(ArtworkRules.NEIGHBOR_HEIGHT_DP));
-        previousButton.measure(width, height);
-        nextButton.measure(width, height);
     }
 
     private static int exact(int px) { return MeasureSpec.makeMeasureSpec(px, MeasureSpec.EXACTLY); }
@@ -289,53 +292,7 @@ public final class PlayerArtwork extends FrameLayout {
         int x = (w - side) / 2, y = (h - side) / 2;
         sleeve.layout(x, y, x + side, y + side);
         sleeve.prepareShadow();
-        boolean show = ArtworkRules.showNeighbors(w / density, h / density, neighbors);
-        int inset = dp(ArtworkRules.neighborInset(w / density));
-        previousButton.position(show, inset, h);
-        nextButton.position(show, w - inset - nextButton.getMeasuredWidth(), h);
         syncMotion();
-    }
-
-    private final class Neighbor extends FrameLayout {
-        private final ImageView thumb;
-        private final ArtworkRules.Binding thumbnail = new ArtworkRules.Binding();
-        private String source = "";
-        private boolean rebound;
-        Neighbor(int delta) {
-            super(PlayerArtwork.this.getContext());
-            thumb = image(getContext());
-            thumb.setAlpha(ArtworkRules.THUMB_ALPHA);
-            thumb.setBackground(Ui.round(Color.TRANSPARENT, ArtworkRules.THUMB_RADIUS_DP, getContext()));
-            thumb.setClipToOutline(true);
-            int size = dp(ArtworkRules.THUMB_SIZE_DP);
-            addView(thumb, new LayoutParams(size, size, Gravity.CENTER));
-            setOnClickListener(v -> actions.step(delta));
-        }
-        void bind(Entry item) {
-            source = Ui.cover(item);
-            rebound = true;
-            setEnabled(item != null); setFocusable(item != null); setClickable(item != null);
-            setContentDescription(item == null ? "" : item.title);
-        }
-        void position(boolean show, int x, int h) {
-            int y = (h - getMeasuredHeight()) / 2;
-            layout(x, y, x + getMeasuredWidth(), y + getMeasuredHeight());
-            boolean visible = show && isEnabled();
-            setVisibility(visible ? VISIBLE : INVISIBLE);
-            String wanted = visible ? source : "";
-            boolean changed = thumbnail.bind(wanted, false);
-            if (changed) thumb.setImageDrawable(null);
-            if (!changed && !rebound) return;
-            rebound = false;
-            long ticket = thumbnail.request();
-            if (ticket == 0) return;
-            WeakReference<ImageView> target = new WeakReference<>(thumb);
-            ArtworkRules.Binding slot = thumbnail;
-            Ui.requestCover(wanted, ArtworkRules.THUMB_PIXELS, bitmap -> {
-                ImageView active = target.get();
-                if (active != null && slot.complete(ticket, bitmap != null) && bitmap != null) active.setImageBitmap(bitmap);
-            });
-        }
     }
 
     /** The same pan recognizer is used on the sleeve, the title column and the compact bar. */

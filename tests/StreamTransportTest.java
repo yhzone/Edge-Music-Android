@@ -1,5 +1,7 @@
 package zone.yby.edgemusic;
 
+import org.json.JSONObject;
+
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -7,6 +9,7 @@ import java.net.URL;
 import java.net.URLStreamHandler;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -103,6 +106,97 @@ public final class StreamTransportTest {
         ArtworkRecovery missing = new ArtworkRecovery("", false);
         check(missing.take(false) == null && missing.take(false).isEmpty());
         check(count == 16 && replies.isEmpty());
-        System.out.println("StreamTransportTest: " + checks + " checks passed; 16 synthetic responses, no sockets");
+
+        // Detail envelope variants: object meta, matching/first array rows, songs wrapper, nested data, string meta.
+        replies.add("{\"code\":0,\"data\":[{\"id\":\"other\",\"meta\":{\"url\":\"https://cdn.invalid/other\",\"freeTrialInfo\":null}},{\"id\":\"item&1\",\"meta\":{\"url\":\"https://cdn.invalid/matched\",\"freeTrialInfo\":null}}]}");
+        check(new StreamResolver(request).url.equals("https://cdn.invalid/matched"));
+        replies.add("{\"code\":0,\"data\":[{\"id\":\"other\",\"meta\":{\"url\":\"https://cdn.invalid/first\",\"freeTrialInfo\":null}}]}");
+        check(new StreamResolver(request).url.equals("https://cdn.invalid/first"));
+        replies.add("{\"code\":0,\"data\":{\"songs\":[{\"id\":\"item&1\",\"meta\":{\"url\":\"https://cdn.invalid/songs\",\"freeTrialInfo\":null}}]}}");
+        check(new StreamResolver(request).url.equals("https://cdn.invalid/songs"));
+        replies.add("{\"code\":0,\"data\":{\"data\":{\"meta\":{\"url\":\"https://cdn.invalid/nested\",\"freeTrialInfo\":null}}}}");
+        check(new StreamResolver(request).url.equals("https://cdn.invalid/nested"));
+        replies.add("{\"code\":0,\"data\":{\"id\":\"item&1\",\"meta\":\"{\\\"url\\\":\\\"https://cdn.invalid/string\\\",\\\"freeTrialInfo\\\":null}\"}}");
+        check(new StreamResolver(request).url.equals("https://cdn.invalid/string"));
+        // Invalid JSON and unsupported structures stay explicit failures.
+        replies.add("{not json");
+        rejects("JSON", () -> new StreamResolver(request));
+        replies.add("{\"code\":0,\"data\":{\"meta\":\"{bad\"}}");
+        rejects("JSON", () -> new StreamResolver(request));
+        replies.add("{\"code\":0,\"data\":{\"meta\":\"not json\"}}");
+        rejects("JSON", () -> new StreamResolver(request));
+        replies.add("{\"code\":0,\"data\":{\"meta\":\"[]\"}}");
+        rejects("DETAIL", () -> new StreamResolver(request));
+        replies.add("{\"code\":0,\"data\":{\"foo\":\"bar\"}}");
+        rejects("DETAIL", () -> new StreamResolver(request));
+        replies.add("{\"code\":0,\"data\":[]}");
+        rejects("DETAIL", () -> new StreamResolver(request));
+        replies.add("{\"code\":0,\"data\":[1,2]}");
+        rejects("DETAIL", () -> new StreamResolver(request));
+        replies.add("{\"code\":0,\"data\":{\"meta\":123}}");
+        rejects("DETAIL", () -> new StreamResolver(request));
+        // Trial and URL boundaries still apply through wrappers and string meta.
+        replies.add("{\"code\":0,\"data\":{\"songs\":[{\"id\":\"item&1\",\"meta\":{\"url\":\"https://cdn.invalid/trial\",\"freeTrialInfo\":{\"start\":0}}}]}}");
+        rejects("TRIAL", () -> new StreamResolver(request));
+        replies.add("{\"code\":0,\"data\":{\"meta\":\"{\\\"url\\\":\\\"content://not-allowed\\\"}\"}}");
+        rejects("URL", () -> new StreamResolver(request));
+        check(count == 31 && replies.isEmpty());
+
+        // String meta is normalized for artwork too.
+        JSONObject parsed = OmspClient.detailRow("{\"songs\":[{\"id\":\"item&1\",\"meta\":\"{\\\"id\\\":\\\"item&1\\\",\\\"picUrl\\\":\\\"https://image.invalid/wrapped\\\"}\"}]}", "item&1");
+        check(parsed.optJSONObject("meta") != null
+            && OmspClient.detailCover(parsed, "item&1").equals("https://image.invalid/wrapped"));
+
+        // Core MusicModel.changed: any queue item from the previous scope clears the whole transport.
+        List<Entry> oldQueue = new ArrayList<>();
+        check(!SessionScope.invalidatesQueue("omsp", "old-scope", oldQueue));
+        check(!SessionScope.invalidatesQueue("omsp", "", oldQueue));
+        oldQueue.add(new Entry("local", "", "songs", "local-1", "local", ""));
+        check(!SessionScope.invalidatesQueue("omsp", "old-scope", oldQueue));
+        oldQueue.add(new Entry("omsp", "other-scope", "songs", "omsp-1", "other", ""));
+        check(!SessionScope.invalidatesQueue("omsp", "old-scope", oldQueue));
+        oldQueue.add(new Entry("omsp", "old-scope", "songs", "omsp-2", "old", ""));
+        check(SessionScope.invalidatesQueue("omsp", "old-scope", oldQueue));
+        check(!SessionScope.invalidatesQueue("netease", "old-scope", oldQueue));
+        check(!SessionScope.invalidatesQueue("omsp", "new-scope", oldQueue));
+        // Legacy .10 queues used an empty owner; an empty previous scope still matches those entries.
+        List<Entry> legacyQueue = new ArrayList<>();
+        legacyQueue.add(new Entry("local", "", "songs", "legacy-local", "local", ""));
+        check(!SessionScope.invalidatesQueue("omsp", "", legacyQueue));
+        legacyQueue.add(new Entry("omsp", "", "songs", "legacy", "legacy", ""));
+        check(SessionScope.invalidatesQueue("omsp", "", legacyQueue));
+        check(SessionScope.invalidatesQueue("omsp", null, legacyQueue));
+        check(!SessionScope.invalidatesQueue("omsp", "old-scope", legacyQueue));
+        check(!SessionScope.invalidatesQueue("netease", "", legacyQueue));
+
+        // Remote history/playlists keep only the current account scope; local and other providers survive.
+        List<Entry> history = new ArrayList<>();
+        history.add(new Entry("local", "device", "songs", "local-2", "local", ""));
+        history.add(new Entry("omsp", "old-scope", "songs", "stale", "stale", ""));
+        history.add(new Entry("omsp", "new-scope", "songs", "fresh", "fresh", ""));
+        history.add(new Entry("netease", "old-direct", "songs", "ncm", "ncm", ""));
+        List<Entry> removed = SessionScope.retainForScope(history, "omsp", "new-scope");
+        check(removed.size() == 1 && removed.get(0).id.equals("stale") && history.size() == 3);
+        check(history.get(0).provider.equals("local") && history.get(1).id.equals("fresh")
+            && history.get(2).provider.equals("netease"));
+        List<Entry> playlists = new ArrayList<>();
+        playlists.add(new Entry("local", "device", "playlists", "hearts", "hearts", ""));
+        playlists.add(new Entry("omsp", "old-scope", "playlists", "p1", "p1", ""));
+        playlists.add(new Entry("netease", "old-direct", "playlists", "p2", "p2", ""));
+        check(SessionScope.retainForScope(playlists, "omsp", null).size() == 1 && playlists.size() == 2);
+        check(playlists.get(0).provider.equals("local") && playlists.get(1).provider.equals("netease"));
+
+        // Core QueueStore.restore refuses the whole snapshot when any remote item lost its source scope.
+        List<Entry> restorable = new ArrayList<>();
+        restorable.add(new Entry("local", "", "songs", "l", "l", ""));
+        restorable.add(new Entry("omsp", "scope-a", "songs", "a", "a", ""));
+        check(SessionScope.queueRestorable(restorable, "scope-b", true, "scope-a", true));
+        check(!SessionScope.queueRestorable(restorable, "scope-b", true, "scope-a", false));
+        restorable.add(new Entry("netease", "scope-b", "songs", "b", "b", ""));
+        check(SessionScope.queueRestorable(restorable, "scope-b", true, "scope-a", true));
+        check(!SessionScope.queueRestorable(restorable, "scope-c", true, "scope-a", true));
+        check(!SessionScope.queueRestorable(restorable, "scope-b", false, "scope-a", true));
+
+        System.out.println("StreamTransportTest: " + checks + " checks passed; " + count + " synthetic responses, no sockets");
     }
 }

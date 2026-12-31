@@ -78,6 +78,15 @@ final class AppearancePanel extends LinearLayout {
             b.setPadding(dp(8),0,dp(8),0); b.setMinWidth(dp(36)); b.setMinHeight(dp(36));
             b.setTextColor(on ? palette.secondaryForeground : palette.foreground);
             b.setBackground(Ui.outline(on ? palette.secondary : Color.TRANSPARENT,palette.input,8,getContext()));
+            b.setFocusable(true);
+            b.setAccessibilityDelegate(new AccessibilityDelegate() {
+                @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                    super.onInitializeAccessibilityNodeInfo(host, info);
+                    info.setClassName("android.widget.ToggleButton");
+                    info.setCheckable(true);
+                    info.setChecked(on);
+                }
+            });
             b.setOnClickListener(v -> { if (!on) change.select(key); });
             flow.addView(b,new ViewGroup.LayoutParams(-2,-2));
         }
@@ -89,7 +98,7 @@ final class AppearancePanel extends LinearLayout {
         TextView title=label(id,14); title.setTextColor(palette.foreground); text.addView(title);
         if (card) {
             text.addView(Ui.spacer(c,4)); text.addView(Ui.text(c,c.getString(description),14,palette.mutedForeground,false));
-            row.setBackground(Ui.outline(checked ? Palette.withAlpha(palette.accent,12) : Color.TRANSPARENT,
+            row.setBackground(Ui.outline(checked ? Palette.withAlpha(palette.accent, palette.dark ? 26 : 13) : Color.TRANSPARENT,
                 checked ? palette.accent : palette.border,10,c));
             int pad=dp(16); row.setPadding(pad,pad,pad,pad);
         }
@@ -97,9 +106,10 @@ final class AppearancePanel extends LinearLayout {
             final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
             @Override protected void onDraw(Canvas canvas) {
                 float h=getHeight(),r=dp(16)/2f;
-                p.setColor(checked ? palette.accent : palette.input);
+                p.setColor(checked ? palette.accent : palette.dark ? Palette.alpha(palette.input, .8) : palette.input);
                 canvas.drawRoundRect(0,0,getWidth(),h,h/2,h/2,p);
-                p.setColor(checked && palette.dark ? palette.primaryForeground : palette.background);
+                p.setColor(checked ? (palette.dark ? palette.primaryForeground : palette.background)
+                    : (palette.dark ? palette.foreground : palette.background));
                 canvas.drawCircle(checked ? getWidth()-dp(1)-r : dp(1)+r,h/2,r,p);
             }
         };

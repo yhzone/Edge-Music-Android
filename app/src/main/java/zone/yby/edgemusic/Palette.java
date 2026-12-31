@@ -6,6 +6,7 @@ public final class Palette {
     public int canvas, surface, ink, muted, accent, accentSoft, vinyl, groove;
     public int background, foreground, card, coverMuted, mutedForeground, border, input;
     public int primaryForeground, secondary, secondaryForeground, ring;
+    public int chart1, chart2, chart3, chart4;
 
     // Precomputed by SparkThemeController (OKLCh gamut mapping, not Tailwind hex approximations).
     // Each mode stores --primary, --primary-foreground and --ring, in that order.
@@ -54,6 +55,10 @@ public final class Palette {
         secondaryForeground = dark ? 0xFFFAFAFA : 0xFF171717;
         border = dark ? 0x1AFFFFFF : 0xFFE5E5E5;
         input = dark ? 0x26FFFFFF : 0xFFE5E5E5;
+        chart1 = dark ? 0xFF1447E6 : 0xFFF54900;
+        chart2 = dark ? 0xFF00BC7D : 0xFF009689;
+        chart3 = dark ? 0xFFFD9A00 : 0xFF104E64;
+        chart4 = dark ? 0xFFAD46FF : 0xFFFFBA00;
         applyAccent(accentName, 0);
     }
 
@@ -87,5 +92,11 @@ public final class Palette {
 
     public static int withAlpha(int color, int alpha) {
         return (color & 0x00FFFFFF) | (alpha << 24);
+    }
+
+    /** Multiply an existing alpha channel, matching SparkColor.alpha(). */
+    public static int alpha(int color, double factor) {
+        int a = Math.max(0, Math.min(255, (int)Math.round((color >>> 24) * factor)));
+        return (color & 0x00FFFFFF) | (a << 24);
     }
 }

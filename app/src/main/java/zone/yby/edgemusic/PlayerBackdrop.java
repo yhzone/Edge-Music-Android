@@ -17,8 +17,8 @@ final class PlayerBackdrop extends View {
     private int accent, canvas, opacity, base, targetBase;
     private boolean stage, expanded, previousStage;
     private Bitmap picture, previous;
-    private float previousAlpha, mix = 1, gradientAlpha, startGradient;
-    private ValueAnimator fade, color;
+    private float previousAlpha, mix = 1, exitMix = 1, gradientAlpha;
+    private ValueAnimator fade, exit, color;
     PlayerBackdrop(Context context) {
         super(context); setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
@@ -41,33 +41,44 @@ final class PlayerBackdrop extends View {
         if (accent != colors.accent || canvas != colors.canvas) {
             accent = colors.accent; canvas = colors.canvas; gradient(getHeight());
         }
+        gradientAlpha = PlayerEffectRules.backdropGradientAlpha(expanded, stage);
         if (!change && !reduced) { invalidate(); return; }
         if (fade != null) fade.cancel();
+        if (exit != null) { exit.cancel(); exit = null; }
         // Keep at most one outgoing blurred layer. A selection clears the session immediately,
         // but a new image arriving during its fade must not flash the bare canvas in between.
         float visible = picture == null ? 0 : this.opacity * mix;
-        previousAlpha *= 1 - mix;
+        previousAlpha *= 1 - exitMix;
         if (visible >= previousAlpha) { previous = picture; previousStage = this.stage; previousAlpha = visible; }
-        startGradient = gradientAlpha;
         this.stage = stage; this.expanded = expanded; picture = image; this.opacity = desired;
         if (reduced || !isAttachedToWindow()) { settle(); return; }
         mix = 0;
         fade = ValueAnimator.ofFloat(0, 1);
-        fade.setDuration(stage ? MotionRules.NORMAL : expanded ? MotionRules.SLOW : MotionRules.FAST);
+        fade.setDuration(PlayerEffectRules.backdropEnterDuration(stage, expanded));
         fade.setInterpolator(PlayerMotion.EASE);
-        fade.addUpdateListener(a -> {
-            mix = a.getAnimatedFraction();
-            gradientAlpha = startGradient + ((this.expanded ? 1 : 0) - startGradient) * mix;
-            if (mix >= 1) { previous = null; previousAlpha = 0; }
+        fade.addUpdateListener(a -> { mix = a.getAnimatedFraction(); invalidate(); });
+        fade.start();
+        if (previous == null || previousAlpha <= 0) { previous = null; previousAlpha = 0; exitMix = 1; return; }
+        // The outgoing layer keeps its own duration: the stage image leaves fast, the player
+        // backdrop leaves slow, while the incoming layer keeps the timings above.
+        exitMix = 0;
+        exit = ValueAnimator.ofFloat(0, 1);
+        exit.setDuration(PlayerEffectRules.backdropLeaveDuration(previousStage));
+        exit.setInterpolator(PlayerMotion.EASE);
+        exit.addUpdateListener(a -> {
+            exitMix = a.getAnimatedFraction();
+            if (exitMix >= 1) { previous = null; previousAlpha = 0; }
             invalidate();
         });
-        fade.start();
+        exit.start();
     }
     void settle() {
         if (fade != null) { fade.cancel(); fade = null; }
+        if (exit != null) { exit.cancel(); exit = null; }
         if (color != null) { color.cancel(); color = null; }
-        base = targetBase; previous = null; previousAlpha = 0;
-        gradientAlpha = expanded ? 1 : 0; mix = 1; invalidate();
+        base = targetBase; previous = null; previousAlpha = 0; exitMix = 1;
+        gradientAlpha = PlayerEffectRules.backdropGradientAlpha(expanded, stage);
+        mix = 1; invalidate();
     }
     @Override protected void onDetachedFromWindow() { settle(); super.onDetachedFromWindow(); }
     @Override protected void onDraw(Canvas c) {
@@ -75,7 +86,7 @@ final class PlayerBackdrop extends View {
         if (gradientAlpha > 0) {
             shade.setAlpha(Math.round(36 * gradientAlpha)); c.drawRect(0, 0, getWidth(), getHeight(), shade);
         }
-        drawLayer(c, previous, previousStage, previousAlpha * (1 - mix));
+        drawLayer(c, previous, previousStage, previousAlpha * (1 - exitMix));
         drawLayer(c, picture, stage, opacity * mix);
     }
     private void gradient(int h) {
@@ -96,6 +107,10 @@ final class PlayerBackdrop extends View {
         final String source;
         final int sample;
         Frames(String source, Bitmap bitmap, int blur) {
+            this(source, bitmap, blur, PlayerEffectRules.BLUR_REFERENCE_DP);
+        }
+        /** displayDp is the dp size the blurred cover spans; 720 keeps the legacy fixed baseline. */
+        Frames(String source, Bitmap bitmap, int blur, float displayDp) {
             this.source = source; preview = bitmap;
             int size = Math.min(bitmap.getWidth(), bitmap.getHeight());
             Bitmap square = Bitmap.createBitmap(bitmap, (bitmap.getWidth() - size) / 2, (bitmap.getHeight() - size) / 2, size, size);
@@ -103,15 +118,16 @@ final class PlayerBackdrop extends View {
             int[] pixels = new int[64 * 64];
             Bitmap.createScaledBitmap(session, 64, 64, true).getPixels(pixels, 0, 64, 0, 0, 64, 64);
             sample = PlayerVisuals.sample(pixels);
-            backdrop = soften(session, 256, blur);
-            stage = soften(session, 320, 72);
+            float display = displayDp > 0 ? displayDp : PlayerEffectRules.BLUR_REFERENCE_DP;
+            backdrop = soften(session, 256, blur, display);
+            stage = soften(session, 320, 72, display);
         }
-        private static Bitmap soften(Bitmap src, int side, int blur) {
+        private static Bitmap soften(Bitmap src, int side, int blur, float displayDp) {
             Bitmap small = Bitmap.createScaledBitmap(src, side, side, true);
             if (blur <= 0) return small;
             int[] pixels = new int[side * side];
             small.getPixels(pixels, 0, side, 0, 0, side, side);
-            PlayerVisuals.soften(pixels, side, Math.max(1, Math.round(blur * side / 720f)));
+            PlayerVisuals.soften(pixels, side, PlayerEffectRules.blurRadius(blur, side, displayDp));
             return Bitmap.createBitmap(pixels, side, side, Bitmap.Config.ARGB_8888);
         }
     }
