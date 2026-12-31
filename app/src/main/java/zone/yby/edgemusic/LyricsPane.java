@@ -80,7 +80,7 @@ public final class LyricsPane extends LinearLayout {
         LinearLayout header = Ui.row(context);
         header.addView(button("chevron-left", R.string.core_return_results, v -> actions.close()), lp(32, 32));
         TextView title = Ui.text(context, track == null ? context.getString(R.string.core_lyrics) : track.title, 16, colors.ink, false);
-        title.setTypeface(android.graphics.Typeface.create("sans-serif-medium", 0));
+        title.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
         Ui.trim(title, 1);
         LayoutParams titleParams = new LayoutParams(0, -2, 1); titleParams.leftMargin = dp(6);
         header.addView(title, titleParams);

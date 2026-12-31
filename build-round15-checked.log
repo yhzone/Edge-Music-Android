@@ -16,8 +16,8 @@ WARNING: The option setting 'android.aapt2FromMavenOverride=/usr/bin/aapt2' is e
 > Task :app:mergeDebugResources
 > Task :app:createDebugCompatibleScreenManifests
 > Task :app:extractDeepLinksDebug
-> Task :app:parseDebugLocalResources
 > Task :app:processDebugMainManifest
+> Task :app:parseDebugLocalResources
 > Task :app:processDebugManifest
 > Task :app:mergeDebugShaders
 > Task :app:compileDebugShaders NO-SOURCE
@@ -41,50 +41,50 @@ WARNING: The option setting 'android.aapt2FromMavenOverride=/usr/bin/aapt2' is e
 > Task :app:generateReleaseResValues
 > Task :app:mapReleaseSourceSetPaths
 > Task :app:generateReleaseResources
-> Task :app:processDebugResources
-> Task :app:mergeReleaseResources
-
-> Task :app:compileDebugJavaWithJavac
-Note: Some input files use or override a deprecated API.
-Note: Recompile with -Xlint:deprecation for details.
-
-> Task :app:desugarDebugFileDependencies
-> Task :app:dexBuilderDebug
-> Task :app:mergeDebugGlobalSynthetics
 > Task :app:packageReleaseResources
 > Task :app:createReleaseCompatibleScreenManifests
 > Task :app:extractDeepLinksRelease
-> Task :app:parseReleaseLocalResources
 > Task :app:processReleaseMainManifest
+> Task :app:parseReleaseLocalResources
 > Task :app:processReleaseManifest
+> Task :app:mergeReleaseResources
 > Task :app:extractProguardFiles
 > Task :app:mergeReleaseJniLibFolders
 > Task :app:mergeReleaseNativeLibs NO-SOURCE
 > Task :app:stripReleaseDebugSymbols NO-SOURCE
 > Task :app:extractReleaseNativeSymbolTables NO-SOURCE
 > Task :app:mergeReleaseNativeDebugMetadata NO-SOURCE
-> Task :app:processReleaseManifestForPackage
 > Task :app:checkReleaseDuplicateClasses
+> Task :app:processReleaseManifestForPackage
 > Task :app:mergeReleaseArtProfile
 > Task :app:mergeReleaseShaders
 > Task :app:compileReleaseShaders NO-SOURCE
 > Task :app:generateReleaseAssets UP-TO-DATE
 > Task :app:mergeReleaseAssets
-> Task :app:compressReleaseAssets
 > Task :app:processReleaseJavaRes NO-SOURCE
+> Task :app:compressReleaseAssets
 > Task :app:mergeReleaseJavaResource
 > Task :app:collectReleaseDependencies
+> Task :app:processDebugResources
 > Task :app:processReleaseResources
+> Task :app:sdkReleaseDependencyData
+
+> Task :app:compileDebugJavaWithJavac
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+
+> Task :app:desugarReleaseFileDependencies
+> Task :app:desugarDebugFileDependencies
+> Task :app:dexBuilderDebug
+> Task :app:mergeDebugGlobalSynthetics
 > Task :app:mergeExtDexDebug
 > Task :app:mergeProjectDexDebug
-> Task :app:sdkReleaseDependencyData
 
 > Task :app:compileReleaseJavaWithJavac
 Note: Some input files use or override a deprecated API.
 Note: Recompile with -Xlint:deprecation for details.
 
 > Task :app:generateReleaseLintVitalReportModel
-> Task :app:desugarReleaseFileDependencies
 > Task :app:dexBuilderRelease
 > Task :app:mergeReleaseGlobalSynthetics
 > Task :app:writeReleaseAppMetadata
@@ -95,8 +95,8 @@ Note: Recompile with -Xlint:deprecation for details.
 > Task :app:preDebugAndroidTestBuild SKIPPED
 > Task :app:generateDebugAndroidTestResValues
 > Task :app:bundleDebugClassesToCompileJar
-> Task :app:generateDebugLintReportModel
 > Task :app:mergeExtDexRelease
+> Task :app:generateDebugLintReportModel
 > Task :app:optimizeReleaseResources
 > Task :app:mergeDexRelease
 > Task :app:compileReleaseArtProfile
@@ -111,57 +111,7 @@ Note: Recompile with -Xlint:deprecation for details.
 > Task :app:lintReportDebug
 Wrote HTML report to file:///root/workspace/EdgeMusic-Android/app/build/reports/lint-results-debug.html
 
-> Task :app:lintDebug FAILED
-Lint found 1 errors, 369 warnings. First failure:
+> Task :app:lintDebug
 
-/root/workspace/EdgeMusic-Android/app/src/main/java/zone/yby/edgemusic/LyricsPane.java:83: Error: Must be one of: Typeface.NORMAL, Typeface.BOLD, Typeface.ITALIC, Typeface.BOLD_ITALIC [WrongConstant]
-        title.setTypeface(android.graphics.Typeface.create("sans-serif-medium", 0));
-                                                                                ~
-
-   Explanation for issues of type "WrongConstant":
-   Ensures that when parameter in a method only allows a specific set of
-   constants, calls obey those rules.
-
-
-The full lint text report is located at:
-  /root/workspace/EdgeMusic-Android/app/build/intermediates/lint_intermediate_text_report/debug/lint-results-debug.txt
-
-FAILURE: Build failed with an exception.
-
-* What went wrong:
-Execution failed for task ':app:lintDebug'.
-> Lint found errors in the project; aborting build.
-  
-  Fix the issues identified by lint, or create a baseline to see only new errors.
-  To create a baseline, run `gradlew updateLintBaseline` after adding the following to the module's build.gradle file:
-  ```
-  android {
-      lint {
-          baseline = file("lint-baseline.xml")
-      }
-  }
-  ```
-  For more details, see https://developer.android.com/studio/write/lint#snapshot
-  
-  Lint found 1 errors, 369 warnings. First failure:
-  
-  /root/workspace/EdgeMusic-Android/app/src/main/java/zone/yby/edgemusic/LyricsPane.java:83: Error: Must be one of: Typeface.NORMAL, Typeface.BOLD, Typeface.ITALIC, Typeface.BOLD_ITALIC [WrongConstant]
-          title.setTypeface(android.graphics.Typeface.create("sans-serif-medium", 0));
-                                                                                  ~
-  
-     Explanation for issues of type "WrongConstant":
-     Ensures that when parameter in a method only allows a specific set of
-     constants, calls obey those rules.
-  
-  
-  The full lint text report is located at:
-    /root/workspace/EdgeMusic-Android/app/build/intermediates/lint_intermediate_text_report/debug/lint-results-debug.txt
-
-* Try:
-> Run with --stacktrace option to get the stack trace.
-> Run with --info or --debug option to get more log output.
-> Run with --scan to get full insights.
-> Get more help at https://help.gradle.org.
-
-BUILD FAILED in 43s
+BUILD SUCCESSFUL in 46s
 76 actionable tasks: 76 executed
