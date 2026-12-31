@@ -20,6 +20,7 @@ trap 'exit 130' 2
 trap 'exit 143' 15
 javac --release 8 -encoding UTF-8 -Xlint:all,-options -Werror -d "$OUT" \
   "$ROOT/app/src/main/java/zone/yby/edgemusic/LyricParser.java" \
+  "$ROOT/app/src/main/java/zone/yby/edgemusic/SweepTiming.java" \
   "$ROOT/tests/LyricParserTest.java"
 java -cp "$OUT" LyricParserTest
 CORE_ROOT=${EDGE_MUSIC_CORE_ROOT:-/root/workspace/EdgeMusic-Core}

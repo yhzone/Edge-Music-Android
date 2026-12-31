@@ -22,6 +22,7 @@ public final class LyricParser {
     private static final Pattern ABSOLUTE = Pattern.compile("<(\\d+:\\d{1,2}(?:\\.\\d+)?)>");
     private static final Pattern RELATIVE = Pattern.compile("\\((\\d+)\\)");
     private static final Pattern WORD_DURATION = Pattern.compile("\\((\\d+),(\\d+),\\d+\\)");
+    private static final Pattern QRC_DURATION = Pattern.compile("\\((\\d+),(\\d+)\\)");
     private static final Pattern META = Pattern.compile("^\\[(?:ar|ti|al|by|offset|kana|tool|length|re|ve|id|hash|sign|qq|language|artist|album|author):", Pattern.CASE_INSENSITIVE);
     private static final Pattern CREDIT = Pattern.compile(
         "^(?:作[词詞曲]|[词詞曲]|[编編]曲|[词詞]曲|填[词詞]|[译譯][词詞]|[译譯]者|作[词詞]人|作曲人|制作人?|製作人?|制作统筹|混音(?:师)?|母带(?:工程师)?|录音(?:师|室)?|和声(?:编写)?|演唱|原唱|歌手|专辑|歌曲|发行|出品(?:人|方)?|监制|音乐总监|版权(?:所有)?|企划|策划|吉他|贝斯|鼓|键盘|弦乐|歌词(?:制作|提供|编辑|翻译)?|翻译|音译|人声|配唱制作人|OP|SP|ISRC)" + SPACE + "*[:：]", Pattern.CASE_INSENSITIVE);
@@ -84,16 +85,56 @@ public final class LyricParser {
     }
 
     private static Line timed(long start, long end, String body, double offset, boolean relative) {
+        return timed(start, end, body, offset, relative, true);
+    }
+
+    private static Line timed(long start, long end, String body, double offset, boolean relative, boolean qrcEnabled) {
         boolean absolute = body.startsWith("<");
-        Matcher pattern = (absolute ? ABSOLUTE : relative ? RELATIVE : WORD_DURATION).matcher(body);
+        Matcher qrcMatcher = QRC_DURATION.matcher(body);
+        boolean qrc = qrcEnabled && !absolute && !relative && qrcMatcher.find() && qrcMatcher.start() > 0;
         Line line = cue(start, end, body);
+        if (qrc) {
+            qrcMatcher.reset();
+            boolean qrcAbsolute = qrcMatcher.find() && number(qrcMatcher.group(1)) >= start;
+            qrcMatcher.reset();
+            long previous = start;
+            boolean valid = true;
+            StringBuilder text = new StringBuilder();
+            int lastEnd = 0;
+            while (qrcMatcher.find()) {
+                String part = body.substring(lastEnd, qrcMatcher.start());
+                double at = number(qrcMatcher.group(1)) + (qrcAbsolute ? offset : start);
+                double until = at + number(qrcMatcher.group(2));
+                if (!safe(at) || at < previous || (end >= 0 && at > end) || !safe(until)) valid = false;
+                if (!part.isEmpty()) {
+                    line.words.add(new Word(safe(at) ? (long)at : 0, safe(until) ? (long)until : -1, part));
+                    text.append(part);
+                }
+                previous = safe(at) ? (long)at : previous;
+                lastEnd = qrcMatcher.end();
+            }
+            String tail = body.substring(lastEnd);
+            if (!tail.isEmpty()) {
+                if (!line.words.isEmpty()) {
+                    Word last = line.words.get(line.words.size() - 1);
+                    last.text += tail;
+                }
+                text.append(tail);
+            }
+            line.text = trim(text.toString());
+            if (!valid) line.words.clear();
+            return line;
+        }
+        Matcher pattern = (absolute ? ABSOLUTE : relative ? RELATIVE : WORD_DURATION).matcher(body);
         if (!pattern.find() || pattern.start() != 0) return line;
         double previous = start;
         boolean valid = true;
         StringBuilder text = new StringBuilder();
         do {
-            double at = absolute ? millis(pattern.group(1)) + offset
-                    : number(pattern.group(1)) + (relative ? start : offset);
+            double at;
+            if (absolute) at = millis(pattern.group(1)) + offset;
+            else if (relative) at = number(pattern.group(1)) + start;
+            else at = number(pattern.group(1)) + offset;
             double until = !absolute && !relative ? at + number(pattern.group(2)) : -1;
             int from = pattern.end();
             boolean next = pattern.find();
@@ -119,7 +160,12 @@ public final class LyricParser {
     /** Backward compatible plain-LRC entry point; enhanced formats are also recognized. */
     public static List<Line> parse(String input) { return parseCues(input, false); }
 
-    public static List<Line> parseCues(String input, boolean relative) {
+    public static List<Line> parseCues(String input, boolean relative) { return parseCues(input, relative, true); }
+
+    /** Core-compatible parser without Android's extra QRC 2-tuple extension. */
+    public static List<Line> parseCuesCore(String input, boolean relative) { return parseCues(input, relative, false); }
+
+    private static List<Line> parseCues(String input, boolean relative, boolean qrcEnabled) {
         List<Line> rows = new ArrayList<>();
         if (input == null || input.isEmpty()) return rows;
         Matcher offsetMatch = OFFSET.matcher(input);
@@ -134,7 +180,7 @@ public final class LyricParser {
                 // Core does not guard YRC header ranges; reject unrepresentable times rather
                 // than saturating Java long or propagating Infinity into a renderer/seek.
                 if (safe(start) && safe(end)) rows.add(timed((long) start, (long) end,
-                        raw.substring(yrc.end()), offset, false));
+                        raw.substring(yrc.end()), offset, false, qrcEnabled));
                 continue;
             }
             Matcher head = HEAD.matcher(raw);
@@ -144,7 +190,7 @@ public final class LyricParser {
             while (tags.find()) {
                 double start = millis(tags.group(1)) + offset;
                 if (!safe(start)) continue;
-                rows.add(relative || body.startsWith("<") ? timed((long) start, -1, body, offset, relative)
+                rows.add(relative || body.startsWith("<") ? timed((long) start, -1, body, offset, relative, qrcEnabled)
                         : cue((long) start, -1, body));
             }
         }
@@ -177,27 +223,33 @@ public final class LyricParser {
                 && plain.startsWith(parts[0]) && plain.endsWith(parts[1]);
     }
 
-    private static List<Line> mergeLines(List<Line> normal, List<Line> real) {
+    private static List<Line> mergeLines(List<Line> normal, List<Line> real, boolean preserveNormalDisplay) {
         List<Line> lines = new ArrayList<>(real);
         int first = 0;
         for (Line row : normal) {
             while (first < real.size() && real.get(first).start < row.start - 1800) first++;
             int best = -1;
+            boolean phrase = false;
             for (int i = first; i < real.size() && real.get(i).start <= row.start + 1800; i++) {
                 if (best >= 0 && Math.abs(real.get(i).start - row.start) >= Math.abs(real.get(best).start - row.start)) continue;
-                if (samePhrase(row.text, real.get(i).text)) best = i;
+                if (samePhrase(row.text, real.get(i).text)) { best = i; phrase = true; }
             }
             if (best < 0) {
                 int index = previousStart(real, row.start);
                 if (index >= 0) {
                     Line line = real.get(index);
-                    Word last = line.words.get(line.words.size() - 1);
-                    if (line.start == row.start || row.start < Math.max(last.start, last.end)) best = index;
+                    if (line.words.isEmpty()) {
+                        if (line.start == row.start) best = index;
+                    } else {
+                        Word last = line.words.get(line.words.size() - 1);
+                        if (line.start == row.start || row.start < Math.max(last.start, last.end)) best = index;
+                    }
                 }
             }
             if (best < 0) lines.add(row);
             else {
                 Line target = real.get(best);
+                if (phrase && preserveNormalDisplay) reconcileDisplayText(target, row);
                 if (target.translation.isEmpty()) target.translation = row.translation;
                 if (target.phonetic.isEmpty()) target.phonetic = row.phonetic;
                 first = Math.max(first, best + 1);
@@ -205,6 +257,67 @@ public final class LyricParser {
         }
         Collections.sort(lines, BY_START);
         return lines;
+    }
+
+    /** Preserve normal-LRC spacing/punctuation while retaining YRC word timings when alignable. */
+    private static void reconcileDisplayText(Line target, Line normal) {
+        if (normal == null || target == null || target.words.isEmpty()) return;
+        String display = trim(normal.text);
+        if (display.isEmpty() || display.equals(target.text)) return;
+        List<String> tokens = whitespaceTokens(display);
+        if (tokens.size() == target.words.size()) {
+            for (int i = 0; i < tokens.size(); i++) target.words.get(i).text = tokens.get(i);
+            target.text = display;
+            return;
+        }
+        int targetChars = 0;
+        for (Word word : target.words) targetChars += nonSpaceCount(word.text);
+        int normalChars = nonSpaceCount(display);
+        if (targetChars == 0 || targetChars != normalChars) {
+            target.text = display; target.words.clear(); return;
+        }
+        int pos = 0;
+        for (Word word : target.words) {
+            int need = nonSpaceCount(word.text), start = pos;
+            while (pos < display.length() && need > 0) {
+                if (!isSpace(display.charAt(pos))) need--;
+                pos++;
+            }
+            if (need > 0) { target.text = display; target.words.clear(); return; }
+            word.text = display.substring(start, pos);
+        }
+        if (pos < display.length() && !target.words.isEmpty()) {
+            Word last = target.words.get(target.words.size() - 1);
+            last.text += display.substring(pos);
+        }
+        target.text = display;
+    }
+
+    private static List<String> whitespaceTokens(String text) {
+        List<String> tokens = new ArrayList<>();
+        int i = 0;
+        while (i < text.length()) {
+            int start = i;
+            while (i < text.length() && isSpace(text.charAt(i))) i++;
+            if (i >= text.length()) {
+                if (!tokens.isEmpty()) tokens.set(tokens.size() - 1, tokens.get(tokens.size() - 1) + text.substring(start));
+                break;
+            }
+            while (i < text.length() && !isSpace(text.charAt(i))) i++;
+            tokens.add(text.substring(start, i));
+        }
+        return tokens;
+    }
+
+    private static int nonSpaceCount(String text) {
+        if (text == null) return 0;
+        int count = 0;
+        for (int i = 0; i < text.length(); i++) if (!isSpace(text.charAt(i))) count++;
+        return count;
+    }
+
+    private static boolean isSpace(char ch) {
+        return Character.isWhitespace(ch) || Character.isSpaceChar(ch);
     }
 
     private static List<Line> align(List<Line> lines, List<Line> extra, boolean phonetic) {
@@ -230,17 +343,29 @@ public final class LyricParser {
         if (base != null && extra != null) align(base, extra, phonetic);
     }
 
-    public static List<Line> build(LyricText input) {
+    public static List<Line> build(LyricText input) { return build(input, true); }
+
+    /** Exact Core-compatible merge, used by differential tests; app display uses build(). */
+    public static List<Line> buildCore(LyricText input) { return build(input, false); }
+
+    private static List<Line> build(LyricText input, boolean preserveNormalDisplay) {
         if (input == null) return new ArrayList<>();
-        List<Line> normal = parseCues(input.normal, false);
-        List<Line> enhanced = parseCues(input.wordforword, true);
+        List<Line> normal = parseCues(input.normal, false, preserveNormalDisplay);
+        List<Line> enhanced = parseCues(input.wordforword, true, preserveNormalDisplay);
+        if (preserveNormalDisplay) {
+            for (Line line : enhanced) {
+                if (line.words.size() == 1 && line.words.get(0).end <= line.words.get(0).start) {
+                    line.words.clear();
+                }
+            }
+        }
         List<Line> real = new ArrayList<>();
         for (Line line : enhanced) if (!line.words.isEmpty()) real.add(line);
-        List<Line> translated = align(normal, parseCues(input.translation, false), false);
-        List<Line> phonetic = align(normal, parseCues(input.transliteration, false), true);
+        List<Line> translated = align(normal, parseCues(input.translation, false, preserveNormalDisplay), false);
+        List<Line> phonetic = align(normal, parseCues(input.transliteration, false, preserveNormalDisplay), true);
         List<Line> timed = !real.isEmpty() ? real : !normal.isEmpty() ? normal : enhanced;
-        align(timed, parseCues(input.wordTranslation, false), false);
-        align(timed, parseCues(input.wordTransliteration, false), true);
+        align(timed, parseCues(input.wordTranslation, false, preserveNormalDisplay), false);
+        align(timed, parseCues(input.wordTransliteration, false, preserveNormalDisplay), true);
         List<Line> lines;
         if (!real.isEmpty()) {
             List<Line> fallback = normal;
@@ -248,7 +373,7 @@ public final class LyricParser {
                 fallback = new ArrayList<>();
                 for (Line line : enhanced) if (line.words.isEmpty()) fallback.add(line);
             }
-            lines = mergeLines(fallback, real);
+            lines = mergeLines(fallback, real, preserveNormalDisplay);
         } else lines = timed;
         capEnds(lines);
         align(lines, translated, false);

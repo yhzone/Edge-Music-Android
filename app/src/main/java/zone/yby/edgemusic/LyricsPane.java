@@ -48,6 +48,8 @@ public final class LyricsPane extends LinearLayout {
     private final boolean showControls;
     private final LyricFollow spring;
     private long position, duration, sampledAt;
+    private long previewPosition = -1;
+    private boolean previewing;
     private int active = -1, appliedScroll;
     private double followDistance;
     private boolean playing, ready, foreground = true, scrubbing, attached, released, followPosted;
@@ -146,13 +148,21 @@ public final class LyricsPane extends LinearLayout {
         timeline.setContentDescription(context.getString(R.string.core_now_playing));
         timeline.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int value, boolean user) {
-                if (user) { scrubbing = true; positionLabel.setText(LyricParser.formatMillis(value)); }
+                if (user) {
+                    scrubbing = true; preview(value);
+                    positionLabel.setText(LyricParser.formatMillis(value));
+                }
             }
-            @Override public void onStartTrackingTouch(SeekBar bar) { scrubbing = true; }
+            @Override public void onStartTrackingTouch(SeekBar bar) { scrubbing = true; preview(bar.getProgress()); }
             @Override public void onStopTrackingTouch(SeekBar bar) {
                 scrubbing = false;
-                if (!released && !PlaybackSlider.cancelled(bar)) actions.seek(bar.getProgress());
-                else positionLabel.setText(LyricParser.formatMillis(position));
+                if (!released && !PlaybackSlider.cancelled(bar)) {
+                    preview(bar.getProgress());
+                    actions.seek(bar.getProgress());
+                } else {
+                    clearPreview();
+                    positionLabel.setText(LyricParser.formatMillis(position));
+                }
             }
         });
         LayoutParams seekParams = new LayoutParams(0, dp(PlaybackSlider.HEIGHT_DP), 1); seekParams.leftMargin = dp(8); seekParams.rightMargin = dp(8);
@@ -202,14 +212,16 @@ public final class LyricsPane extends LinearLayout {
         syncRhythm();
         if (showControls && !scrubbing) {
             timeline.setMax((int)Math.max(1, Math.min(Integer.MAX_VALUE, duration)));
-            timeline.setProgress((int)Math.max(0, Math.min(timeline.getMax(), position)));
-            positionLabel.setText(LyricParser.formatMillis(position));
+            long at = displayPosition();
+            timeline.setProgress((int)Math.max(0, Math.min(timeline.getMax(), at)));
+            positionLabel.setText(LyricParser.formatMillis(at));
         }
         durationLabel.setText(LyricParser.formatMillis(duration));
         enable(previousButton, hasPrevious); enable(nextButton, hasNext);
         syncPlaybackChrome();
         showState(lyricState);
-        int nextActive = LyricParser.lineAt(lines, this.position);
+        long at = displayPosition();
+        int nextActive = LyricParser.lineAt(lines, at);
         boolean changed = nextActive != active; int previous = active; active = nextActive;
         for (int i = 0; i < list.getChildCount(); i++) {
             View child = list.getChildAt(i);
@@ -217,13 +229,41 @@ public final class LyricsPane extends LinearLayout {
             LineRow row = (LineRow) child;
             if (!foreground) row.settle();
             if (changed && (row.index == previous || row.index == active)) row.bind(row.index);
-            else row.words.sample(this.position, this.sampledAt, playing, foreground);
+            else row.words.sample(at, this.sampledAt, previewing ? false : playing, foreground);
         }
         if (!foreground) cancelFollow();
         else if (changed || foregroundChanged) requestFollow();
     }
 
     public void retryFollow() { setBrowsing(false); requestFollow(); }
+    /** Preview a dragged/selected timeline position without committing transport state. */
+    public void preview(long position) {
+        if (released) return;
+        previewing = true;
+        previewPosition = Math.max(0, duration > 0 ? Math.min(position, duration) : position);
+        updatePreview();
+    }
+    public void clearPreview() {
+        if (!previewing) return;
+        previewing = false; previewPosition = -1;
+        updatePreview();
+    }
+    public boolean previewing() { return previewing; }
+    private long displayPosition() { return previewing ? previewPosition : position; }
+    private void updatePreview() {
+        if (released) return;
+        long at = displayPosition();
+        int nextActive = LyricParser.lineAt(lines, at);
+        boolean changed = nextActive != active; int previous = active; active = nextActive;
+        for (int i = 0; i < list.getChildCount(); i++) {
+            View child = list.getChildAt(i);
+            if (!(child instanceof LineRow)) continue;
+            LineRow row = (LineRow) child;
+            if (changed && (row.index == previous || row.index == active)) row.bind(row.index);
+            else row.words.sample(at, SystemClock.uptimeMillis(), false, foreground);
+        }
+        if (changed && foreground) requestFollow();
+    }
     /** Optional richer transport state; existing update callers retain the ready/playing fallback. */
     public void updatePlaybackPhase(String phase) {
         if (released) return;
@@ -428,7 +468,7 @@ public final class LyricsPane extends LinearLayout {
             this.index = index; LyricParser.Line line = lines.get(index); boolean highlighted = index == active;
             // WordSweepView applies the inactive -3sp itself; always pass the style's base size.
             words.bind(line, style.size, style.centered, colors.muted, colors.accent,
-                    highlighted, style.sweep, style.still, noMotion());
+                    highlighted, style.sweep, style.still, noMotion(), duration > 0 ? duration : -1);
             words.sample(position, sampledAt, playing, foreground);
             String text = style.secondary == 1 ? line.translation : style.secondary == 2 ? line.phonetic : "";
             if (text == null) text = "";

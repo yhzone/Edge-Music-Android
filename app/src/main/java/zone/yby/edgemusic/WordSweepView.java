@@ -48,6 +48,7 @@ public final class WordSweepView extends View {
     private boolean centered, active, continuous, hasWords;
     private boolean attached, released, playing, foreground, framePosted;
     private long position, sampledAt, lastSample = -1;
+    private long trackDuration = -1;
     private double drawn = -1;
     private ViewTreeObserver registeredObserver;
 
@@ -65,7 +66,13 @@ public final class WordSweepView extends View {
 
     public void bind(LyricParser.Line cue, float sizeSp, boolean centered, int muted, int accent,
             boolean active, boolean sweep, boolean still, boolean reduceMotion) {
+        bind(cue, sizeSp, centered, muted, accent, active, sweep, still, reduceMotion, -1);
+    }
+
+    public void bind(LyricParser.Line cue, float sizeSp, boolean centered, int muted, int accent,
+            boolean active, boolean sweep, boolean still, boolean reduceMotion, long trackDuration) {
         this.cue = cue;
+        this.trackDuration = trackDuration;
         this.sizeSp = sizeSp;
         this.centered = centered;
         this.muted = muted;
@@ -78,7 +85,7 @@ public final class WordSweepView extends View {
         StringBuilder text = new StringBuilder();
         StringBuilder key = new StringBuilder().append(sizeSp).append(':').append(centered).append(':').append(active).append(':');
         if (hasWords) {
-            key.append(cue.end).append(':');
+            key.append(cue.end).append(':').append(trackDuration).append(':');
             for (LyricParser.Word word : cue.words) {
                 String part = safe(word.text);
                 text.append(part);
@@ -193,7 +200,7 @@ public final class WordSweepView extends View {
                     }
                 }
             }
-            SweepTiming.distribute(parts, word.start, SweepTiming.wordEnd(cue, wordIndex));
+            SweepTiming.distribute(parts, word.start, SweepTiming.wordEnd(cue, wordIndex, trackDuration));
             for (SweepTiming.Box box : parts) boxes.add(new TimedBox(box, word.start));
             offset = limit;
         }
@@ -208,8 +215,9 @@ public final class WordSweepView extends View {
         layout.draw(canvas);
         if (hasWords) {
             boolean moving = canAnimate();
-            double projected = SweepTiming.projectedPosition(position, SystemClock.uptimeMillis() - sampledAt, moving);
-            double at = continuous ? SweepTiming.stablePosition(projected, drawn) : position;
+            long elapsed = SystemClock.uptimeMillis() - sampledAt;
+            double projected = SweepTiming.projectedPosition(position, elapsed, moving, moving);
+            double at = continuous ? SweepTiming.stablePosition(projected, drawn, moving) : position;
             drawn = at;
             for (TimedBox timed : boxes) {
                 SweepTiming.Box box = timed.box;
@@ -234,11 +242,12 @@ public final class WordSweepView extends View {
 
     private boolean canAnimate() {
         return !released && continuous && active && attached && playing && foreground && isShown()
-                && getWindowVisibility() == VISIBLE && getGlobalVisibleRect(visibleRect) && !visibleRect.isEmpty();
+                && getWindowVisibility() == VISIBLE && getGlobalVisibleRect(visibleRect) && !visibleRect.isEmpty()
+                && SweepTiming.fresh(SystemClock.uptimeMillis() - sampledAt);
     }
 
     private void syncFrames() {
-        boolean run = canAnimate() && SystemClock.uptimeMillis() - sampledAt < 300;
+        boolean run = canAnimate();
         if (!run) { stopFrames(); return; }
         if (!framePosted) { framePosted = true; postOnAnimation(frame); }
     }

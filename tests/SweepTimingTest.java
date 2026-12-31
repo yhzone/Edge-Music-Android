@@ -30,17 +30,30 @@ public final class SweepTimingTest {
         line.words.add(word(1800, 1800, "beta"));
         eq(1200, SweepTiming.wordEnd(line, 0));
         eq(1800, SweepTiming.wordEnd(line, 1));
-        eq(2160, SweepTiming.wordEnd(line, 2));
+        eq(2600, SweepTiming.wordEnd(line, 2));
         line.end = 2000; eq(2000, SweepTiming.wordEnd(line, 2));
         line.end = 1700; eq(2160, SweepTiming.wordEnd(line, 2));
         line.end = -1; line.words.get(2).end = 3000; eq(3000, SweepTiming.wordEnd(line, 2));
+        line.words.get(2).end = -1;
+        eq(5000, SweepTiming.wordEnd(line, 2, 5000));
+        eq(2160, SweepTiming.wordEnd(line, 2, -1));
+        line.words.get(2).end = 3000;
         line.words.get(1).start = 1000; line.words.get(0).end = -1;
         eq(1360, SweepTiming.wordEnd(line, 0));
+        LyricParser.Line overlap = new LyricParser.Line(0, "overlap"); overlap.end = 2000;
+        overlap.words.add(word(0, 1000, "A")); overlap.words.add(word(500, 700, "B"));
+        eq(500, SweepTiming.wordEnd(overlap, 0));
+        eq(700, SweepTiming.wordEnd(overlap, 1));
         for (boolean playing : new boolean[] {false, true}) {
             for (double elapsed : new double[] {-100, 0, 1, 250, 299, 300, 301, 10000}) {
                 eq(500 + (playing ? Math.min(300, Math.max(0, elapsed)) : 0), SweepTiming.projectedPosition(500, elapsed, playing));
+                eq(SweepTiming.fresh((long)elapsed) ? 500 + (playing ? Math.min(300, Math.max(0, elapsed)) : 0) : 500,
+                    SweepTiming.projectedPosition(500, elapsed, playing, SweepTiming.fresh((long)elapsed)));
             }
         }
+        eq(500, SweepTiming.projectedPosition(500, 100, true, false));
+        eq(600, SweepTiming.projectedPosition(500, 100, true, true));
+        check(SweepTiming.fresh(0)); check(SweepTiming.fresh(150)); check(!SweepTiming.fresh(151)); check(!SweepTiming.fresh(-1));
         for (boolean rtl : new boolean[] {false, true}) {
             List<SweepTiming.Box> boxes = Arrays.asList(box(10, 10, rtl), box(35, 20, !rtl), box(0, 30, rtl));
             SweepTiming.distribute(boxes, 1000, 1600);
@@ -74,6 +87,8 @@ public final class SweepTimingTest {
         check(!SweepTiming.resetDrawn(1000, 1500)); check(!SweepTiming.resetDrawn(1000, 1000));
         eq(1300, SweepTiming.stablePosition(1000, 1300)); eq(999, SweepTiming.stablePosition(999, 1300));
         eq(1301, SweepTiming.stablePosition(1301, 1300)); eq(1000, SweepTiming.stablePosition(1000, -1));
+        eq(1000, SweepTiming.stablePosition(1000, 1300, false));
+        eq(1300, SweepTiming.stablePosition(1000, 1300, true));
         SweepTiming.Box instant = box(0, 20, false); instant.start = 100; instant.end = 100;
         eq(0, SweepTiming.sweepFraction(instant, 100)); eq(1, SweepTiming.sweepFraction(instant, 101));
         // A wrapped substring alone loses RLO/LRO state from the preceding visual line.

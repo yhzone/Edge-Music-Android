@@ -11,21 +11,41 @@ public final class SweepTiming {
         public double x, y, width, height, start, end;
         public boolean rtl;
     }
+    public static final long FRESH_MS = 150;
 
     private SweepTiming() { }
 
     public static long wordEnd(LyricParser.Line line, int index) {
+        return wordEnd(line, index, -1);
+    }
+
+    public static long wordEnd(LyricParser.Line line, int index, long trackDuration) {
         LyricParser.Word word = line.words.get(index);
         LyricParser.Word next = index + 1 < line.words.size() ? line.words.get(index + 1) : null;
-        long end = word.end > word.start ? word.end
-                : next != null && next.start > word.start ? next.start : word.start + 360;
+        long end;
+        if (word.end > word.start) end = word.end;
+        else if (next != null && next.start > word.start) end = next.start;
+        else if (line.end > word.start) end = line.end;
+        else if (trackDuration > word.start) end = trackDuration;
+        else end = word.start + 360;
+        if (next != null && next.start > word.start) end = Math.min(end, next.start);
         if (line.end > word.start) end = Math.min(end, line.end);
+        else if (trackDuration > word.start) end = Math.min(end, trackDuration);
         return end;
     }
 
     /** A stopped or stalled renderer must never be extrapolated indefinitely. */
     public static double projectedPosition(long position, double elapsed, boolean playing) {
         return position + (playing ? Math.min(300, Math.max(0, elapsed)) : 0);
+    }
+
+    /** Only extrapolate from a fresh, live sample; paused/stale positions stay exact. */
+    public static double projectedPosition(long position, double elapsed, boolean playing, boolean fresh) {
+        return playing && fresh ? projectedPosition(position, elapsed, true) : position;
+    }
+
+    public static boolean fresh(long elapsedMillis) {
+        return elapsedMillis >= 0 && elapsedMillis <= FRESH_MS;
     }
 
     /** Keep parts in logical text order; long wrapped words share time by their visual widths. */
@@ -55,6 +75,10 @@ public final class SweepTiming {
     /** Only interpolated small regressions are held; explicit seeks reset drawn before this. */
     public static double stablePosition(double position, double drawn) {
         return position < drawn && drawn - position <= 300 ? drawn : position;
+    }
+
+    public static double stablePosition(double position, double drawn, boolean fresh) {
+        return fresh ? stablePosition(position, drawn) : position;
     }
 
     /** Layout adapter: resolve the whole paragraph before slicing a soft-wrapped line. */

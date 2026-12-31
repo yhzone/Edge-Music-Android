@@ -1,6 +1,6 @@
 # 云享社 3.5 Android 移植
 
-[![Release](https://img.shields.io/badge/release-3.5.0--android.22--dev-blue)](https://github.com/yhzone/Edge-Music-Android/releases)
+[![Release](https://img.shields.io/badge/release-3.5.0--android.23--dev-blue)](https://github.com/yhzone/Edge-Music-Android/releases)
 [![Android](https://img.shields.io/badge/Android-6.0%2B-3ddc84)](https://developer.android.com)
 [![Java](https://img.shields.io/badge/Java-17-orange)](https://openjdk.org)
 [![Status](https://img.shields.io/badge/status-development-yellow)](CHANGELOG.md)
@@ -14,7 +14,7 @@
 - [下载最新开发版](https://github.com/yhzone/Edge-Music-Android/releases)
 - [版本变更](CHANGELOG.md)
 - [逐页差异审计](PARITY-AUDIT.md)
-- [.22 回归清单](ROUND23-VERIFICATION.md)
+- [.23 回归清单](ROUND24-VERIFICATION.md)
 - [贡献与反馈](CONTRIBUTING.md)
 - [安全说明](SECURITY.md)
 - [上游项目](https://github.com/Edge-Music/Core)
@@ -23,15 +23,15 @@
 
 | 项目 | 状态 |
 | --- | --- |
-| 版本 | `3.5.0-android.22-dev` / `30005022` |
+| 版本 | `3.5.0-android.23-dev` / `30005023` |
 | 最低系统 | Android 6.0（API 23） |
 | 编译 / 目标 | compileSdk 34 / targetSdk 33 |
 | 播放器 | 封面、唱片/方图、歌词、进度、两排播控 |
 | 主题 | 明暗、8 组强调色、封面取色、可恢复设置 |
 | 宽屏 | 左侧歌词 + 右侧独立播放器卡片 |
-| 真机验收 | 待同条件截图和录屏复验，见[验收清单](ROUND23-VERIFICATION.md) |
+| 真机验收 | 待同条件截图和录屏复验，见[验收清单](ROUND24-VERIFICATION.md) |
 
-当前源码为 **`3.5.0-android.22-dev` / `30005022`**，见[构建配置](<app/build.gradle#L9-L20>)。双端视觉和动效仍未验收；[逐页审计](<PARITY-AUDIT.md>)按版本保留历史，不把旧结论当成当前能力。
+当前源码为 **`3.5.0-android.23-dev` / `30005023`**，见[构建配置](<app/build.gradle#L9-L20>)。双端视觉和动效仍未验收；[逐页审计](<PARITY-AUDIT.md>)按版本保留历史，不把旧结论当成当前能力。
 
 ## 下载与安装
 
@@ -51,6 +51,17 @@ export ANDROID_HOME=/usr/lib/android-sdk
 ```
 
 本仓库的 [`gradle.properties`](gradle.properties) 为当前 arm64/proot 设备配置了 `android.aapt2FromMavenOverride=/usr/bin/aapt2`。普通开发机如果不需要这个覆盖，请删除该行，或在命令行传入适合本机 SDK 的路径；不要直接复用本机 Ubuntu 的可执行文件路径。
+
+## .23-dev：逐字歌词高频采样、拖动预览和格式补齐
+
+- 歌词页可见且播放时以 50ms 读取 MediaPlayer 真实位置，驱动行切换、逐字扫光、播放页小歌词和舞台当前行；通用进度仍为 250ms。
+- 暂停、缓冲、后台或样本超过 150ms 未更新时停止外推并回落到真实位置，避免高亮超前。
+- 拖动播放器或歌词页时间轴时即时预览目标行和扫光，seek 完成后用真实位置校准；预览期间暂停旧位置采样。
+- 支持 QRC 二元组逐字时间戳；末词长音优先使用行尾或曲目时长；重叠词尾截断到下一词；单行首时间戳不再伪装成逐字扫光。
+- 普通 LRC 与 YRC 合并时保留空格、标点和遮蔽词的真实显示文本，同时保留可对齐的逐字时标。
+- 搜索页同步 Core 按钮/类型 chips/最近搜索历史，并修复搜索时重置类型的问题。
+
+详见[.23 回归清单](ROUND24-VERIFICATION.md)。
 
 ## .22-dev：歌曲 ellipsis 菜单按 Core 面板重做
 

@@ -6,6 +6,7 @@ import zone.yby.edgemusic.LyricParser;
 import zone.yby.edgemusic.LyricParser.Line;
 import zone.yby.edgemusic.LyricParser.LyricText;
 import zone.yby.edgemusic.LyricParser.Word;
+import zone.yby.edgemusic.SweepTiming;
 
 /** Invented tokens only: no catalog, song, real lyrics, Android or network dependencies. */
 public final class LyricParserTest {
@@ -128,11 +129,23 @@ public final class LyricParserTest {
 
         source = input("[00:01.000]Alfa, beta!\n[00:03]Gamma", "[1100,800](1100,300,0)ALFA (1400,200,0)BETA", "[00:01]N\n[00:03]G", "", "[00:01.100]W", "[00:01.100]P");
         lines = LyricParser.build(source);
-        eq(2, lines.size()); eq(1100, lines.get(0).start); eq("ALFA BETA", lines.get(0).text);
+        eq(2, lines.size()); eq(1100, lines.get(0).start); eq("Alfa, beta!", lines.get(0).text);
+        eq(2, lines.get(0).words.size());
+        eq("Alfa,", lines.get(0).words.get(0).text); eq(" beta!", lines.get(0).words.get(1).text);
         eq("W", lines.get(0).translation); eq("P", lines.get(0).phonetic); eq("G", lines.get(1).translation);
         source = input("[00:01]preSTONEpost", "[1700,500](1700,100,0)pre**post", "[00:01]masked", "", "", "");
         lines = LyricParser.build(source);
-        eq(1, lines.size()); eq("pre**post", lines.get(0).text); eq("masked", lines.get(0).translation);
+        eq(1, lines.size()); eq("preSTONEpost", lines.get(0).text); eq("masked", lines.get(0).translation);
+        eq(1, lines.get(0).words.size()); eq("preSTONEpost", lines.get(0).words.get(0).text);
+        source = input("[00:01]Hello world", "[1000,1000](1000,500,0)Hello(1500,500,0)world", "", "", "", "");
+        lines = LyricParser.build(source);
+        eq(1, lines.size()); eq("Hello world", lines.get(0).text);
+        eq("Hello", lines.get(0).words.get(0).text); eq(" world", lines.get(0).words.get(1).text);
+        source = input("[00:01]Find this word now", "[1000,1000](1000,200,0)Find this (1200,200,0)**** (1400,200,0)now", "", "", "", "");
+        lines = LyricParser.build(source);
+        eq(1, lines.size()); eq("Find this word now", lines.get(0).text);
+        eq(3, lines.get(0).words.size()); eq("Find this", lines.get(0).words.get(0).text);
+        eq(" word", lines.get(0).words.get(1).text); eq(" now", lines.get(0).words.get(2).text);
         source = input("[00:01.200]different\n[00:03]outside", "[1000,1000](1000,600,0)token", "[00:01.200]inside", "", "", "");
         lines = LyricParser.build(source);
         eq(2, lines.size()); eq("token", lines.get(0).text); eq("inside", lines.get(0).translation); eq("outside", lines.get(1).text);
@@ -161,6 +174,41 @@ public final class LyricParserTest {
         source = input("[00:00.800]Alfa\n[00:01.200]Alfa", "[1000,500](1000,400,0)Alfa", "", "", "", "");
         eq(1, LyricParser.build(source).size()); // One edition maps by phrase, the other by covered interval.
         eq(0, LyricParser.build(new LyricText()).size()); eq(0, LyricParser.build(null).size());
+    }
+
+    private static void wordLanguagesAndLongNotes() {
+        Line line = first("[1000,3000](1000,400,0)你(1400,300,0)好(1700,800,0)，(2500,300,0)Hello (2800,200,0)world!", false);
+        eq("你好，Hello world!", line.text);
+        eq(5, line.words.size());
+        eq("你", line.words.get(0).text); eq("好", line.words.get(1).text);
+        eq("，", line.words.get(2).text); eq("Hello ", line.words.get(3).text);
+        eq("world!", line.words.get(4).text);
+        eq(1000, line.words.get(0).start); eq(1400, line.words.get(0).end);
+        eq(1400, line.words.get(1).start); eq(1700, line.words.get(1).end);
+        eq(1700, line.words.get(2).start); eq(2500, line.words.get(2).end);
+        eq(2500, line.words.get(3).start); eq(2800, line.words.get(3).end);
+        eq(2800, line.words.get(4).start); eq(3000, line.words.get(4).end);
+        SweepTiming.Box longNote = new SweepTiming.Box();
+        longNote.start = 1700; longNote.end = 2500; longNote.width = 100; longNote.height = 20;
+        yes(Math.abs(SweepTiming.sweepFraction(longNote, 2100) - .5) < .0001);
+        Line plain = first("[00:01]没有逐字时间戳", false);
+        eq(0, plain.words.size());
+        Line english = first("[1000,800](1000,200,0)Hello (1200,200,0)world", false);
+        eq("Hello ", english.words.get(0).text);
+        eq("world", english.words.get(1).text);
+        eq("Hello world", english.text);
+        Line qrc = first("[0,1000]Hello(0,300) world(300,700)", false);
+        eq(2, qrc.words.size()); eq("Hello", qrc.words.get(0).text);
+        eq(" world", qrc.words.get(1).text); eq("Hello world", qrc.text);
+        eq(0, qrc.words.get(0).start); eq(300, qrc.words.get(0).end);
+        eq(300, qrc.words.get(1).start); eq(1000, qrc.words.get(1).end);
+        Line qrcAbsolute = first("[1000,1000]Hello(1000,300) world(1300,700)", false);
+        eq(1000, qrcAbsolute.words.get(0).start); eq(1300, qrcAbsolute.words.get(0).end);
+        eq(1300, qrcAbsolute.words.get(1).start); eq(2000, qrcAbsolute.words.get(1).end);
+        LyricText single = input("[00:01]whole line", "[00:01]<00:01>whole line", "", "", "", "");
+        List<Line> singleBuilt = LyricParser.build(single);
+        eq(1, singleBuilt.size()); eq("whole line", singleBuilt.get(0).text);
+        eq(0, singleBuilt.get(0).words.size());
     }
 
     private static void boundariesAndSafety() {
@@ -245,14 +293,14 @@ public final class LyricParserTest {
     }
 
     private static String parseCase(String input, boolean relative) {
-        List<Line> lines = LyricParser.parseCues(input, relative);
+        List<Line> lines = LyricParser.parseCuesCore(input, relative);
         return "{\"op\":\"parse\",\"input\":" + quote(input) + ",\"relative\":" + relative + ",\"actual\":" + results(lines) + "}";
     }
     private static String buildCase(LyricText input) {
         String in = "{\"normal\":" + quote(input.normal) + ",\"wordforword\":" + quote(input.wordforword)
                 + ",\"translation\":" + quote(input.translation) + ",\"transliteration\":" + quote(input.transliteration)
                 + ",\"wordTranslation\":" + quote(input.wordTranslation) + ",\"wordTransliteration\":" + quote(input.wordTransliteration) + "}";
-        return "{\"op\":\"build\",\"input\":" + in + ",\"actual\":" + results(LyricParser.build(input)) + "}";
+        return "{\"op\":\"build\",\"input\":" + in + ",\"actual\":" + results(LyricParser.buildCore(input)) + "}";
     }
     private static String results(List<Line> lines) {
         StringBuilder out = new StringBuilder("{\"lines\":[");
@@ -301,7 +349,7 @@ public final class LyricParserTest {
 
     public static void main(String[] args) {
         if (args.length == 1 && "--dump-differential".equals(args[0])) { dumpDifferential(); return; }
-        plainCues(); credits(); timedWords(); alignAndBuild(); boundariesAndSafety();
+        plainCues(); credits(); timedWords(); alignAndBuild(); wordLanguagesAndLongNotes(); boundariesAndSafety();
         System.out.println("LyricParserTest: " + checks + " assertions passed");
     }
 }

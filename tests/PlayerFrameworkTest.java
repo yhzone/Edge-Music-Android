@@ -227,6 +227,24 @@ public class PlayerFrameworkTest {
         assertNotNull(find(decor,a.getString(R.string.core_song_manage)));
         assertNotNull(find(decor,"本机歌单"));
     }
+    @Test public void searchLayout() throws Exception {
+        if (Boolean.getBoolean("legacy.player")) return;
+        MainActivity a=Robolectric.buildActivity(MainActivity.class).setup().get();
+        set(a,"currentScreen","search"); set(a,"searchDraft",""); set(a,"searchText","");
+        a.getSharedPreferences("edgemusic_android_v1",android.content.Context.MODE_PRIVATE)
+            .edit().putString("recent","测试歌手").commit();
+        float d=a.getResources().getDisplayMetrics().density;
+        set(a,"viewportWidth",390d); set(a,"viewportHeight",800d);
+        invoke(a,"render");
+        View root=(View)get(a,"windowLayer"); measure(root,Math.round(390f*d),Math.round(800f*d));
+        ViewGroup content=(ViewGroup)get(a,"content");
+        ViewGroup bar=(ViewGroup)content.getChildAt(0);
+        TextView search=(TextView)find(bar,a.getString(R.string.core_search_action));
+        assertNotNull(search); assertFalse("空搜索词时搜索按钮应禁用",search.isEnabled());
+        assertNotNull(find(root,a.getString(R.string.core_search_history)));
+        assertNotNull(find(root,a.getString(R.string.core_history_clear_terms)));
+        assertNotNull(find(root,a.getString(R.string.core_delete_term)));
+    }
     @Test public void scrub() throws Exception {
         if (Boolean.getBoolean("legacy.player")) return;
         MainActivity a=Robolectric.buildActivity(MainActivity.class).create().get();
@@ -527,6 +545,36 @@ public class PlayerFrameworkTest {
         assertEquals(512,VisualizerRhythm.captureSize(new int[]{512,512}));
         assertEquals(2048,VisualizerRhythm.captureSize(new int[]{2048,4096}));
         assertEquals(1024,VisualizerRhythm.captureSize(null));
+    }
+    @Test public void lyricsPreviewFollowsTarget() throws Exception {
+        if (Boolean.getBoolean("legacy.player")) return;
+        MainActivity a=Robolectric.buildActivity(MainActivity.class).setup().get();
+        Palette palette=new Palette(false,"blue");
+        List<LyricParser.Line> lines=new ArrayList<>();
+        lines.add(new LyricParser.Line(0,"第一行"));
+        lines.add(new LyricParser.Line(500,"第二行"));
+        LyricsPane.Actions actions=new LyricsPane.Actions() {
+            public void close() { }
+            public void options() { }
+            public void stage() { }
+            public void queue() { }
+            public void step(int delta) { }
+            public void toggle() { }
+            public void seek(long position) { }
+            public void retry() { }
+        };
+        LyricsPane pane=new LyricsPane(a,palette,lines,null,new LyricsPane.Style(),true,actions);
+        FrameLayout host=new FrameLayout(a); host.addView(pane,new FrameLayout.LayoutParams(-1,-1));
+        a.setContentView(host); measure(host,800,1200);
+        pane.update(0,1000,true,true,false,false,"ready",0,true);
+        assertEquals(0,((Integer)get(pane,"active")).intValue());
+        pane.preview(700);
+        assertTrue("拖动时应进入预览",pane.previewing());
+        assertEquals(1,((Integer)get(pane,"active")).intValue());
+        pane.clearPreview();
+        assertFalse("松手后应退出预览",pane.previewing());
+        assertEquals(0,((Integer)get(pane,"active")).intValue());
+        pane.release();
     }
     @Test public void rhythmPermissionDeniedKeepsSwitchOff() throws Exception {
         if (Boolean.getBoolean("legacy.player")) return;

@@ -170,6 +170,7 @@ public final class MainActivity extends Activity {
     private boolean rhythm = false;
     private boolean rhythmPermissionNotice;
     private boolean themeSaveFailed;
+    private boolean lyricTickerPosted;
     private VisualizerRhythm rhythmVisualizer;
     private int rhythmVisualizerSession;
     private boolean expanded = false;
@@ -265,6 +266,36 @@ public final class MainActivity extends Activity {
     private final Map<String, Integer> paneOffsets = new HashMap<>();
     private android.widget.Toast statusToast;
     private final Runnable sizeRenderer = () -> { if (root != null && !isFinishing()) render(); };
+    private static final long LYRIC_TICK_MS = 50;
+    private final Runnable lyricTicker = new Runnable() {
+        @Override public void run() {
+            lyricTickerPosted = false;
+            if (lyricsPane == null || !foregroundVisible || media == null || !playerReady
+                    || seeking || lyricsPane.previewing() || !"playing".equals(playbackPhase)) return;
+            try {
+                if (!media.isPlaying()) {
+                    if ("playing".equals(playbackPhase)) {
+                        lyricTickerPosted = true;
+                        main.postDelayed(this, 100);
+                    }
+                    return;
+                }
+                long position = media.getCurrentPosition();
+                long duration = media.getDuration();
+                if (duration > 0) currentDuration = duration;
+                position = LyricPlaybackSample.position(position, currentDuration, playbackPhase);
+                sampledPosition = position; sampledAt = SystemClock.uptimeMillis();
+                lyricActive = LyricParser.lineAt(lyricLines, position);
+                LyricParser.Line held = LyricParser.heldCue(lyricLines, position);
+                String text = held == null ? "" : held.text;
+                if (!text.equals(currentLyricText)) {
+                    currentLyricText = text; publishWidget(); updatePlayerLyricPreview();
+                }
+                if (stagePane != null) updateStageLine(held);
+                updateLyricsPane();
+            } catch (IllegalStateException ignored) { }
+        }
+    };
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -305,6 +336,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         foregroundVisible = false;
+        stopLyricTicker();
         paneMotion.stop(mainPane); backdrop.settle();
         if (stagePane != null) stagePane.foreground(false);
         if (playerArtwork != null) playerArtwork.setRunning(false);
@@ -316,6 +348,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         super.onStop();
+        stopLyricTicker();
         // No retained transition snapshot or overlay may survive leaving the foreground.
         paneMotion.stop(mainPane);
         stopRhythmVisualizer();
@@ -1442,14 +1475,22 @@ public final class MainActivity extends Activity {
 
     private void renderSearch() {
         LinearLayout bar = Ui.row(this);
+        bar.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
         EditText input = new EditText(this);
-        input.setHint("搜索歌曲、歌单、专辑或歌手");
+        input.setHint(getString(R.string.core_search_music));
         searchInput = input;
         input.setText(searchDraft);
+        final TextView searchButton = Ui.button(this, getString(R.string.core_search_action), true, v -> {
+            searchText = input.getText().toString().trim();
+            if (!searchText.isEmpty()) doSearch();
+        });
         input.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) { }
             @Override public void onTextChanged(CharSequence text, int start, int before, int count) { searchDraft = text.toString(); }
-            @Override public void afterTextChanged(android.text.Editable text) { }
+            @Override public void afterTextChanged(android.text.Editable text) {
+                boolean enabled = !searchDraft.trim().isEmpty();
+                searchButton.setEnabled(enabled); searchButton.setAlpha(enabled ? 1f : .5f);
+            }
         });
         input.setTextColor(colors.ink); input.setHintTextColor(colors.muted);
         input.setSingleLine(true); input.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 8), 0);
@@ -1460,22 +1501,35 @@ public final class MainActivity extends Activity {
         });
         input.setBackground(Ui.round(colors.surface, 14, this));
         bar.addView(input, Ui.weight());
-        bar.addView(Ui.button(this, "搜索", true, v -> {
-            searchText = input.getText().toString().trim(); searchKind = "songs"; doSearch();
-        }));
+        boolean searchEnabled = !searchDraft.trim().isEmpty();
+        searchButton.setEnabled(searchEnabled); searchButton.setAlpha(searchEnabled ? 1f : .5f);
+        bar.addView(searchButton);
         content.addView(bar);
         content.addView(Ui.spacer(this, 8));
-        LinearLayout kinds = Ui.row(this);
-        for (String[] k : new String[][]{{"songs", "歌曲"}, {"playlists", "歌单"}, {"albums", "专辑"}, {"artists", "歌手"}}) {
-            kinds.addView(Ui.button(this, k[1], k[0].equals(searchKind), v -> { searchText = searchDraft.trim(); searchKind = k[0]; doSearch(); }), Ui.weight());
+        if (!searchText.isEmpty()) {
+            LinearLayout kinds = Ui.row(this);
+            String[][] kindsLabels = {{"songs", getString(R.string.core_songs)}, {"playlists", getString(R.string.core_playlists)},
+                {"albums", getString(R.string.core_albums)}, {"artists", getString(R.string.core_artists)}};
+            for (String[] k : kindsLabels) {
+                TextView chip = discoveryChip(k[1], k[0].equals(searchKind), () -> {
+                    searchText = searchDraft.trim(); searchKind = k[0]; doSearch();
+                });
+                LinearLayout.LayoutParams lp = Ui.lp(-2, Ui.dp(this, 32)); lp.rightMargin = Ui.dp(this, 8);
+                kinds.addView(chip, lp);
+            }
+            content.addView(kinds);
+            content.addView(Ui.spacer(this, 8));
         }
-        content.addView(kinds);
-        content.addView(Ui.spacer(this, 8));
         if (!searchText.isEmpty() && searching) content.addView(Ui.muted(this, "正在加载…", 13));
         if (!searchText.isEmpty() && !searching && currentList.isEmpty()) content.addView(Ui.muted(this, "没有找到匹配的内容。", 14));
         for (int i = 0; i < currentList.size(); i++) content.addView(searchResultRow(currentList.get(i), i));
         if (searchText.isEmpty()) {
-            content.addView(Ui.label(this, "最近搜索"));
+            LinearLayout historyHead = Ui.row(this);
+            historyHead.addView(Ui.text(this, getString(R.string.core_search_history), 14, colors.ink, false), Ui.weight());
+            historyHead.addView(Ui.ghost(this, getString(R.string.core_history_clear_terms), v -> {
+                prefs.edit().putString("recent", "").apply(); render();
+            }), Ui.lp(-2, -2));
+            content.addView(historyHead);
             String recent = prefs.getString("recent", "");
             if (recent.isEmpty()) content.addView(Ui.muted(this, "还没有搜索记录", 13));
             String[] terms = recent.split("\\n");
@@ -1483,7 +1537,8 @@ public final class MainActivity extends Activity {
                 LinearLayout row = Ui.row(this);
                 row.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
                 row.addView(Ui.text(this, term, 14, colors.ink, false), Ui.weight());
-                row.addView(Ui.ghost(this, "删除", v -> { removeRecent(term); render(); }));
+                row.addView(iconButton("trash", getString(R.string.core_delete_term), true, v -> { removeRecent(term); render(); }),
+                    Ui.lp(Ui.dp(this, 32), Ui.dp(this, 32)));
                 row.setOnClickListener(v -> { searchDraft = term; searchText = term; doSearch(); });
                 content.addView(row);
             }
@@ -2138,6 +2193,20 @@ public final class MainActivity extends Activity {
                 lyricState, sampledAt, foregroundVisible);
         }
         syncRhythmVisualizer();
+        scheduleLyricTicker();
+    }
+
+    /** High-rate lyrics clock; the general progress ticker remains at 250ms for lightweight UI. */
+    private void scheduleLyricTicker() {
+        if (lyricTickerPosted || lyricsPane == null || !foregroundVisible || media == null || !playerReady
+                || seeking || lyricsPane.previewing() || !"playing".equals(playbackPhase)) return;
+        lyricTickerPosted = true;
+        main.postDelayed(lyricTicker, LYRIC_TICK_MS);
+    }
+
+    private void stopLyricTicker() {
+        main.removeCallbacks(lyricTicker);
+        lyricTickerPosted = false;
     }
 
     private boolean hasRecordAudioPermission() {
@@ -2446,14 +2515,21 @@ public final class MainActivity extends Activity {
             @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
                 if (fromUser && s == progress) {
                     timeLabel.setText(LyricParser.formatMillis(p));
+                    if (lyricsPane != null) lyricsPane.preview(p);
                     if (!draggingProgress) seekTo(p);
                 }
             }
-            @Override public void onStartTrackingTouch(SeekBar s) { draggingProgress = true; }
+            @Override public void onStartTrackingTouch(SeekBar s) {
+                draggingProgress = true;
+                if (lyricsPane != null) lyricsPane.preview(s.getProgress());
+            }
             @Override public void onStopTrackingTouch(SeekBar s) {
                 if (s != progress) return;
                 draggingProgress = false;
-                if (PlaybackSlider.cancelled(s)) syncProgressUi();
+                if (PlaybackSlider.cancelled(s)) {
+                    syncProgressUi();
+                    if (lyricsPane != null) { lyricsPane.clearPreview(); scheduleLyricTicker(); }
+                }
                 else if (currentDuration > 0) seekTo(s.getProgress());
                 if (artworkRenderPending) main.post(() -> { if (artworkRenderPending && !draggingProgress) render(); });
             }
@@ -3427,6 +3503,7 @@ public final class MainActivity extends Activity {
                 seeking = false;
                 playbackProgress.anchor(p.getCurrentPosition(), SystemClock.elapsedRealtime(), p.isPlaying());
                 updateMediaState(p.isPlaying());
+                if (lyricsPane != null) lyricsPane.clearPreview();
                 refreshPlaybackPosition(true);
                 saveQueue();
             });
@@ -3461,7 +3538,9 @@ public final class MainActivity extends Activity {
                 recordListening(false);
                 refreshPlaybackPosition(false);
             } catch (Exception ignored) {}
-            if (media != null && playerReady && media.isPlaying()) main.postDelayed(this, 250);
+            if (media != null && playerReady && ("playing".equals(playbackPhase) || media.isPlaying())) {
+                main.postDelayed(this, media.isPlaying() ? 250 : 500);
+            }
         }
     };
 
@@ -3850,10 +3929,11 @@ public final class MainActivity extends Activity {
     }
 
     private void seekTo(long ms) {
+        long target = Math.min(Integer.MAX_VALUE, Math.max(0, ms));
+        if (currentDuration > 0) target = Math.min(target, currentDuration);
+        if (lyricsPane != null) lyricsPane.preview(target);
         if (media != null && playerReady) {
             flushListening(); seeking = true; playbackProgress.reset();
-            long target = Math.min(Integer.MAX_VALUE, Math.max(0, ms));
-            if (currentDuration > 0) target = Math.min(target, currentDuration);
             if (playbackCompleted && currentTrack() != null) {
                 // A completed renderer is rebuilt with a new listening ticket on resume.
                 // Carry the user's seek through that rebuild instead of silently starting at zero.
@@ -3861,6 +3941,8 @@ public final class MainActivity extends Activity {
             }
             if ("ended".equals(playbackPhase)) playbackPhase = "paused";
             media.seekTo((int) target);
+        } else if (lyricsPane != null) {
+            lyricsPane.clearPreview();
         }
     }
 
@@ -4119,6 +4201,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        stopLyricTicker();
         if (downloadReceiver != null) {
             try { unregisterReceiver(downloadReceiver); } catch (Exception ignored) { }
             downloadReceiver = null;
