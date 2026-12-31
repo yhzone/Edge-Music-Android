@@ -3,12 +3,14 @@ package zone.yby.edgemusic;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.media.AudioAttributes;
@@ -55,6 +57,7 @@ import java.util.concurrent.Executors;
 /** In-progress Android port; source-backed layout is not a claim of visual parity. */
 public final class MainActivity extends Activity {
     private static final String PREFS = "edgemusic_android_v1";
+    static final int REQUEST_RECORD_AUDIO = 0x52A1;
     private static MainActivity active;
     public static MainActivity active() { return active; }
     public MediaSession.Token sessionToken() { return mediaSession == null ? null : mediaSession.getSessionToken(); }
@@ -157,6 +160,9 @@ public final class MainActivity extends Activity {
     private QrLoginSheet loginSheet;
     private boolean matchCover = false;
     private boolean rhythm = false;
+    private boolean rhythmPermissionNotice;
+    private VisualizerRhythm rhythmVisualizer;
+    private int rhythmVisualizerSession;
     private boolean expanded = false;
     private boolean queueOpen = false;
     private boolean queueFromLyrics;
@@ -238,6 +244,7 @@ public final class MainActivity extends Activity {
     private ShellPresentation presentation;
     private double viewportWidth;
     private double viewportHeight;
+    private int systemTop, systemBottom, systemLeft, systemRight;
     private double playerSplit = LayoutRules.DEFAULT_SPLIT;
     private double initialSplit;
     private double initialPlayerWidth;
@@ -252,6 +259,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        SystemBars.edgeToEdge(this);
         active = this;
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         Ui.initCovers(this);
@@ -260,8 +268,6 @@ public final class MainActivity extends Activity {
         readState();
         colors = new Palette(AppearanceRules.dark(mode, isNight()), accent);
         Ui.colors = colors;
-        getWindow().setStatusBarColor(colors.canvas);
-        getWindow().setNavigationBarColor(colors.canvas);
         buildMediaSession();
         PlaybackService.setCommands(new PlaybackService.Commands() {
             @Override public void play() { resumePlayback(); }
@@ -273,6 +279,10 @@ public final class MainActivity extends Activity {
         if (currentTrack() != null && PlaybackService.OPEN_PLAYER.equals(getIntent().getAction())) expanded = true;
         render();
         selectArtwork(currentTrack());
+        if (rhythmPermissionNotice) {
+            setStatus(RhythmPermission.deniedMessage());
+            rhythmPermissionNotice = false;
+        }
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -294,12 +304,20 @@ public final class MainActivity extends Activity {
         super.onPause();
     }
 
+    @Override protected void onStop() {
+        super.onStop();
+        // No retained transition snapshot or overlay may survive leaving the foreground.
+        paneMotion.stop(mainPane);
+        stopRhythmVisualizer();
+    }
+
     @Override protected void onResume() {
         super.onResume(); foregroundVisible = true;
         if (stagePane != null) stagePane.foreground(true);
         // Recheck elapsed time on return from a scanner. Do not cancel or issue a new challenge.
         if (loginSheet != null) loginSheet.expire();
         if (playerArtwork != null) playerArtwork.setRunning(playerArtwork.getParent() != null && !still() && media != null && playerReady && media.isPlaying());
+        refreshRhythmPermission();
         if (media != null && playerReady) refreshPlaybackPosition(false); else updateLyricsPane();
     }
 
@@ -331,7 +349,10 @@ public final class MainActivity extends Activity {
         level = prefs.getString("level", "exhigh");
         discoveryMode = prefs.getString("discoveryMode", "daily");
         matchCover = prefs.getBoolean("matchCover", false);
-        rhythm = prefs.getBoolean("rhythm", false);
+        boolean savedRhythm = prefs.getBoolean("rhythm", false);
+        boolean rhythmGranted = hasRecordAudioPermission();
+        rhythm = RhythmPermission.effective(savedRhythm, rhythmGranted);
+        rhythmPermissionNotice = savedRhythm && !rhythmGranted;
         lyricSecondary = prefs.getString("lyricSecondary", "1");
         lyricSize = prefs.getInt("lyricSize", 23);
         lyricGap = prefs.getInt("lyricGap", 60);
@@ -544,14 +565,29 @@ public final class MainActivity extends Activity {
         navParams.topMargin = Ui.dp(this, 12);
         root.addView(navConstraint, navParams);
         windowLayer.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
-            double density = getResources().getDisplayMetrics().density;
-            double w = (r - l) / density, h = (b - t) / density;
-            if (w == viewportWidth && h == viewportHeight) return;
-            viewportWidth = w; viewportHeight = h;
+            double oldWidth = viewportWidth, oldHeight = viewportHeight;
+            updateViewport();
+            if (viewportWidth == oldWidth && viewportHeight == oldHeight) return;
             refreshBlur();
             main.removeCallbacks(sizeRenderer); main.post(sizeRenderer);
         });
         setContentView(windowLayer);
+        SystemBars.listen(windowLayer, insets -> {
+            systemTop = insets.top; systemBottom = insets.bottom;
+            systemLeft = insets.left; systemRight = insets.right;
+            updateViewport();
+            main.removeCallbacks(sizeRenderer); main.post(sizeRenderer);
+        });
+    }
+
+    private void updateViewport() {
+        float density = getResources().getDisplayMetrics().density;
+        int width = windowLayer != null && windowLayer.getWidth() > 0
+            ? windowLayer.getWidth() : getResources().getDisplayMetrics().widthPixels;
+        int height = windowLayer != null && windowLayer.getHeight() > 0
+            ? windowLayer.getHeight() : getResources().getDisplayMetrics().heightPixels;
+        viewportWidth = Math.max(0, (width - systemLeft - systemRight) / (double)density);
+        viewportHeight = Math.max(0, (height - systemTop - systemBottom) / (double)density);
     }
 
     private ScrollView paneScroll() {
@@ -579,7 +615,8 @@ public final class MainActivity extends Activity {
     private void applyPresentation() {
         ShellPresentation next = ShellPresentation.derive(viewportWidth, viewportHeight, currentScreen, playerOrigin,
             expanded, queueOpen, currentTrack() != null);
-        paneMotion.before(mainPane, presentation, next, still(), renderedPane, activeSettingsKey());
+        paneMotion.before(mainPane, headerBar, settingsScroll, presentation, next, still(),
+            renderedPane, activeSettingsKey());
         suppressChromeEnter = presentation != null && (presentation.settings || presentation.isImmersive)
             && !next.settings && !next.isImmersive;
         boolean paneChanged = presentation != null && !presentation.pane.equals(next.pane);
@@ -593,10 +630,10 @@ public final class MainActivity extends Activity {
         foreground.setMaximumWidth(presentation.isImmersive ? 0 : presentation.settings ?
             LayoutRules.MAX_SETTINGS_WIDTH : LayoutRules.MAX_MUSIC_WIDTH);
         int inset = presentation.settings ? 20 : LayoutRules.horizontalInset(presentation.musicWide);
-        root.setPadding(Ui.dp(this, presentation.isImmersive ? 0 : inset),
-            Ui.dp(this, presentation.isImmersive ? 0 : LayoutRules.ROOT_TOP),
-            Ui.dp(this, presentation.isImmersive ? 0 : inset),
-            Ui.dp(this, presentation.isImmersive || presentation.settings ? 0 : LayoutRules.ROOT_BOTTOM));
+        root.setPadding(systemLeft + Ui.dp(this, presentation.isImmersive ? 0 : inset),
+            systemTop + Ui.dp(this, presentation.isImmersive ? 0 : LayoutRules.ROOT_TOP),
+            systemRight + Ui.dp(this, presentation.isImmersive ? 0 : inset),
+            systemBottom + Ui.dp(this, presentation.isImmersive || presentation.settings ? 0 : LayoutRules.ROOT_BOTTOM));
         LinearLayout.LayoutParams headerParams = (LinearLayout.LayoutParams) headerBar.getLayoutParams();
         headerParams.bottomMargin = Ui.dp(this, presentation.settings ? 16 : 12);
         headerBar.setLayoutParams(headerParams);
@@ -634,8 +671,8 @@ public final class MainActivity extends Activity {
         Ui.colors = colors;
         applyPresentation();
         paintBackdrop();
-        getWindow().setStatusBarColor(presentation.isImmersive ? Color.BLACK : colors.canvas);
-        getWindow().setNavigationBarColor(presentation.isImmersive ? Color.BLACK : colors.canvas);
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
         View decor = getWindow().getDecorView();
         int flags = decor.getSystemUiVisibility();
         flags = colors.dark || presentation.isImmersive ? flags & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : flags | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
@@ -720,6 +757,7 @@ public final class MainActivity extends Activity {
         Entry track = currentTrack();
         boolean hidden = !presentation.miniPlayer || track == null;
         if (hidden) {
+            paneMotion.clearMiniFade();
             miniBar.setVisibility(View.GONE); miniBar.removeAllViews(); miniKey = "";
             miniPicture = null; miniArt = null; miniSummary = null; miniTitle = null; miniSub = null; return;
         }
@@ -736,6 +774,7 @@ public final class MainActivity extends Activity {
         if (miniSummary.getChildCount() > 1) miniSummary.removeViewAt(1);
         String source = availableSource(track) ? Ui.cover(track) : "";
         if (miniArt == null || !source.equals(miniKey)) {
+            if (miniArt != null) paneMotion.leaveMini(miniArt);
             miniKey = source;
             if (miniArt != null) miniSummary.removeView(miniArt);
             miniArt = Ui.art(this, "", 42, 10, 192);
@@ -743,6 +782,8 @@ public final class MainActivity extends Activity {
             miniPicture = new android.widget.ImageView(this);
             miniPicture.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
             miniArt.addView(miniPicture, new FrameLayout.LayoutParams(-1, -1));
+            // Keyed by URL in Core: the new cover enters at once, independent of bitmap arrival.
+            if (!still()) PlayerMotion.enter(miniArt, 0, PlayerMotion.MINI_SCALE);
             if (!source.isEmpty()) {
                 android.widget.ImageView target = miniPicture;
                 if (artFrames != null && artFrames.source.equals(source)) showMini(source, artFrames.session);
@@ -777,7 +818,6 @@ public final class MainActivity extends Activity {
     private void showMini(String source, android.graphics.Bitmap image) {
         if (image == null || miniPicture == null || miniPicture.getDrawable() != null || !source.equals(miniKey)) return;
         miniPicture.setImageBitmap(image);
-        if (!still()) PlayerMotion.enter(miniArt, 0, .97f);
     }
 
     private void renderBottom() {
@@ -960,7 +1000,7 @@ public final class MainActivity extends Activity {
             AppearancePanel panel = new AppearancePanel(this, colors, mode, accent, this::setMode, this::setAccent);
             content.addView(panel, Ui.lp(-1,-2));
             panel.option(R.string.core_match_cover, R.string.core_match_detail, matchCover, v -> { matchCover = !matchCover; saveState(); render(); });
-            panel.option(R.string.core_rhythm, R.string.core_rhythm_detail, rhythm, v -> { rhythm = !rhythm; saveState(); render(); });
+            panel.option(R.string.core_rhythm, R.string.core_rhythm_detail, rhythm, v -> toggleRhythm());
             panel.option(R.string.core_burst_enabled, R.string.core_burst_help, particles, v -> {
                 particles = !particles; prefs.edit().putBoolean("particles", particles).apply(); render();
             });
@@ -1086,7 +1126,7 @@ public final class MainActivity extends Activity {
 
     private void setMode(String m) {
         mode = AppearanceRules.mode(m); colors = new Palette(AppearanceRules.dark(mode, isNight()), accent); Ui.colors = colors;
-        getWindow().setStatusBarColor(colors.canvas); getWindow().setNavigationBarColor(colors.canvas);
+        getWindow().setStatusBarColor(Color.TRANSPARENT); getWindow().setNavigationBarColor(Color.TRANSPARENT);
         saveState(); render();
     }
     private void setAccent(String a) {
@@ -1955,6 +1995,8 @@ public final class MainActivity extends Activity {
             @Override public void retry() { Entry track = currentTrack(); if (track != null) fetchLyrics(track); }
         });
         renderedLyricKey = key;
+        lyricsPane.setRhythmGateListener(this::syncRhythmVisualizer);
+        lyricsPane.setRhythm(rhythm);
         lyricsHost.removeAllViews(); lyricsHost.addView(lyricsPane, new FrameLayout.LayoutParams(-1, -1));
         lyricsPane.setBrowsing(browsing);
         if (first >= 0) lyricsPane.restore(first, offset);
@@ -1979,12 +2021,133 @@ public final class MainActivity extends Activity {
     }
 
     private void updateLyricsPane() {
-        if (lyricsPane == null) return;
-        boolean playing = false;
-        try { playing = media != null && playerReady && media.isPlaying(); } catch (IllegalStateException ignored) { }
-        lyricsPane.updatePlaybackPhase(playbackPhase);
-        lyricsPane.update(sampledPosition, currentDuration, playing, playerReady, canStep(-1), canStep(1),
-            lyricState, sampledAt, foregroundVisible);
+        if (lyricsPane != null) {
+            boolean playing = false;
+            try { playing = media != null && playerReady && media.isPlaying(); } catch (IllegalStateException ignored) { }
+            lyricsPane.setRhythm(rhythm);
+            lyricsPane.updatePlaybackPhase(playbackPhase);
+            lyricsPane.update(sampledPosition, currentDuration, playing, playerReady, canStep(-1), canStep(1),
+                lyricState, sampledAt, foregroundVisible);
+        }
+        syncRhythmVisualizer();
+    }
+
+    private boolean hasRecordAudioPermission() {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+            || checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** The rhythm switch only asks for the runtime permission when the user turns it on. */
+    private void toggleRhythm() {
+        if (rhythm) {
+            rhythm = false; rhythmPermissionNotice = false; saveState();
+            if (lyricsPane != null) lyricsPane.setRhythm(false);
+            stopRhythmVisualizer();
+            render();
+            return;
+        }
+        if (RhythmPermission.requestOnToggle(rhythm, hasRecordAudioPermission())) {
+            rhythmPermissionNotice = true;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQUEST_RECORD_AUDIO);
+            return;
+        }
+        if (!RhythmPermission.effective(true, hasRecordAudioPermission())) {
+            setStatus(RhythmPermission.deniedMessage());
+            return;
+        }
+        rhythm = true; rhythmPermissionNotice = false; saveState();
+        if (lyricsPane != null) lyricsPane.setRhythm(true);
+        render();
+        updateLyricsPane();
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQUEST_RECORD_AUDIO) return;
+        boolean granted = grantResults != null && grantResults.length > 0
+            && grantResults[0] == PackageManager.PERMISSION_GRANTED && hasRecordAudioPermission();
+        if (RhythmPermission.enableAfterResult(granted)) {
+            rhythm = true; rhythmPermissionNotice = false; saveState();
+            setStatus("律动歌词已开启");
+            if (lyricsPane != null) lyricsPane.setRhythm(true);
+            render();
+            updateLyricsPane();
+        } else {
+            rhythm = false; rhythmPermissionNotice = false; saveState();
+            setStatus(RhythmPermission.deniedMessage());
+            if (lyricsPane != null) lyricsPane.setRhythm(false);
+            stopRhythmVisualizer();
+            render();
+        }
+    }
+
+    private void refreshRhythmPermission() {
+        boolean granted = hasRecordAudioPermission();
+        if (rhythm && !granted) {
+            rhythm = false; saveState();
+            if (lyricsPane != null) lyricsPane.setRhythm(false);
+            stopRhythmVisualizer();
+            setStatus(RhythmPermission.deniedMessage());
+        }
+        if (rhythmPermissionNotice) {
+            if (!granted) setStatus(RhythmPermission.deniedMessage());
+            rhythmPermissionNotice = false;
+        }
+    }
+
+    /** Starts/stops the real audio source exactly with the Core LyricsPanel gate. */
+    private void syncRhythmVisualizer() {
+        if (lyricsPane == null || !lyricsPane.rhythmActive()) {
+            stopRhythmVisualizer();
+            return;
+        }
+        if (!hasRecordAudioPermission()) {
+            disableRhythm(RhythmPermission.deniedMessage());
+            return;
+        }
+        MediaPlayer player = media;
+        int session = 0;
+        if (player != null && playerReady) {
+            try { session = player.getAudioSessionId(); } catch (Exception ignored) { }
+        }
+        if (session <= 0) {
+            stopRhythmVisualizer();
+            return;
+        }
+        if (rhythmVisualizer != null && rhythmVisualizerSession == session && rhythmVisualizer.isRunning()) return;
+        stopRhythmVisualizer();
+        final VisualizerRhythm[] holder = new VisualizerRhythm[1];
+        VisualizerRhythm candidate = new VisualizerRhythm(session, (bass, mids, treble) -> {
+            if (rhythmVisualizer != holder[0] || lyricsPane == null) return;
+            lyricsPane.setBands(bass, mids, treble);
+        });
+        holder[0] = candidate;
+        rhythmVisualizer = candidate;
+        rhythmVisualizerSession = session;
+        if (!candidate.start()) {
+            stopRhythmVisualizer();
+            disableRhythm(RhythmPermission.unsupportedMessage());
+        }
+    }
+
+    private void stopRhythmVisualizer() {
+        VisualizerRhythm active = rhythmVisualizer;
+        rhythmVisualizer = null;
+        rhythmVisualizerSession = 0;
+        if (active == null) return;
+        active.release();
+        if (lyricsPane != null) lyricsPane.setBands(0, 0, 0);
+    }
+
+    /** Device/Visualizer failure or a revoked permission turns the switch off; no fake bands. */
+    private void disableRhythm(String message) {
+        boolean changed = rhythm;
+        rhythm = false; rhythmPermissionNotice = false;
+        stopRhythmVisualizer();
+        if (lyricsPane != null) lyricsPane.setRhythm(false);
+        if (changed) saveState();
+        setStatus(message);
+        if (changed) main.post(() -> { if (!isFinishing()) render(); });
     }
 
     private boolean canStep(int delta) {
@@ -3538,7 +3701,7 @@ public final class MainActivity extends Activity {
         if (active == this) active = null;
         if (loginSheet != null) loginSheet.dismiss();
         playbackGeneration++; searchGeneration++; detailGeneration++; feedGeneration++;
-        saveQueue(); releasePlayer();
+        saveQueue(); stopRhythmVisualizer(); releasePlayer();
         if (lyricsPane != null) { lyricsPane.release(); lyricsPane = null; }
         if (mediaSession != null) { mediaSession.setActive(false); mediaSession.release(); mediaSession = null; }
         main.removeCallbacksAndMessages(null);

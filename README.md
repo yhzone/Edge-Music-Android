@@ -1,6 +1,6 @@
 # 云享社 3.5 Android 移植
 
-[![Release](https://img.shields.io/badge/release-3.5.0--android.15--dev-blue)](https://github.com/yhzone/Edge-Music-Android/releases)
+[![Release](https://img.shields.io/badge/release-3.5.0--android.16--dev-blue)](https://github.com/yhzone/Edge-Music-Android/releases)
 [![Android](https://img.shields.io/badge/Android-6.0%2B-3ddc84)](https://developer.android.com)
 [![Java](https://img.shields.io/badge/Java-17-orange)](https://openjdk.org)
 [![Status](https://img.shields.io/badge/status-development-yellow)](CHANGELOG.md)
@@ -14,7 +14,7 @@
 - [下载最新开发版](https://github.com/yhzone/Edge-Music-Android/releases)
 - [版本变更](CHANGELOG.md)
 - [逐页差异审计](PARITY-AUDIT.md)
-- [.15 回归清单](ROUND16-VERIFICATION.md)
+- [.16 回归清单](ROUND17-VERIFICATION.md)
 - [贡献与反馈](CONTRIBUTING.md)
 - [安全说明](SECURITY.md)
 - [上游项目](https://github.com/Edge-Music/Core)
@@ -23,15 +23,15 @@
 
 | 项目 | 状态 |
 | --- | --- |
-| 版本 | `3.5.0-android.15-dev` / `30005015` |
+| 版本 | `3.5.0-android.16-dev` / `30005016` |
 | 最低系统 | Android 6.0（API 23） |
 | 编译 / 目标 | compileSdk 34 / targetSdk 33 |
 | 播放器 | 封面、唱片/方图、歌词、进度、两排播控 |
 | 主题 | 明暗、8 组强调色、封面取色、可恢复设置 |
 | 宽屏 | 左侧歌词 + 右侧独立播放器卡片 |
-| 真机验收 | 待同条件截图和录屏复验，见[验收清单](ROUND16-VERIFICATION.md) |
+| 真机验收 | 待同条件截图和录屏复验，见[验收清单](ROUND17-VERIFICATION.md) |
 
-当前源码为 **`3.5.0-android.15-dev` / `30005015`**，见[构建配置](<app/build.gradle#L9-L20>)。双端视觉和动效仍未验收；[逐页审计](<PARITY-AUDIT.md>)按版本保留历史，不把旧结论当成当前能力。
+当前源码为 **`3.5.0-android.16-dev` / `30005016`**，见[构建配置](<app/build.gradle#L9-L20>)。双端视觉和动效仍未验收；[逐页审计](<PARITY-AUDIT.md>)按版本保留历史，不把旧结论当成当前能力。
 
 ## 下载与安装
 
@@ -51,6 +51,15 @@ export ANDROID_HOME=/usr/lib/android-sdk
 ```
 
 本仓库的 [`gradle.properties`](gradle.properties) 为当前 arm64/proot 设备配置了 `android.aapt2FromMavenOverride=/usr/bin/aapt2`。普通开发机如果不需要这个覆盖，请删除该行，或在命令行传入适合本机 SDK 的路径；不要直接复用本机 Ubuntu 的可执行文件路径。
+
+## .16-dev：沉浸式系统栏、真实音频律动与转场补齐
+
+- 状态栏和底部导航栏改为透明，应用内容延伸到系统栏下方；通过 WindowInsets 避让状态栏、手势导航条和刘海/挖孔，系统栏图标仍随明暗主题切换。设置、舞台和时钟页都保留安全区。
+- “律动歌词”接入真实音频频段：Android `Visualizer` 读取当前 MediaPlayer 的 FFT，经低/中/高三频段映射驱动 Core 同款五段条；仅播放、前台、有歌词、未浏览时运行。首次开启才请求 `RECORD_AUDIO` 权限，拒绝或设备不支持时关闭并提示，不伪造波形。
+- 补齐设置关闭/进入、宽屏设置详情切换和迷你封面切换的离场/入场；离场快照不接收点击、不进入无障碍树，检测到密码输入时跳过快照。
+- 继续修正 shared-axis 透明度、沉浸退出、按压瞬时缩放、背景渐变和按显示尺寸计算的模糊半径。
+
+本版新增 `RECORD_AUDIO` 权限；只有手动开启“律动歌词”才会弹出系统授权提示。详见[.16 回归清单](ROUND17-VERIFICATION.md)。
 
 ## .15-dev：OMSP 播放与播放器细节修复
 
@@ -219,6 +228,8 @@ sh tests/run-order-tests.sh
 sh tests/run-artwork-tests.sh
 sh tests/run-appearance-tests.sh
 sh tests/run-player-effects-tests.sh
+sh tests/run-rhythm-tests.sh
+sh tests/run-audio-bands-tests.sh
 sh tests/run-lyrics-tests.sh
 sh tests/run-lyric-sources-tests.sh
 sh tests/run-sweep-tests.sh

@@ -44,12 +44,15 @@ public final class LyricsPane extends LinearLayout {
     private final LinearLayout stateBox;
     private final SeekBar timeline;
     private final LinearLayout timelineRow, playbackFailure;
+    private final RhythmMeterView rhythmMeter;
     private final boolean showControls;
     private final LyricFollow spring;
     private long position, duration, sampledAt;
     private int active = -1, appliedScroll;
     private double followDistance;
     private boolean playing, ready, foreground = true, scrubbing, attached, released, followPosted;
+    private boolean rhythm, rhythmGate, bandsZero = true;
+    private Runnable rhythmGateListener;
     private String playbackPhase, lyricState = "waiting", shownPlayPhase = "";
 
     private final Runnable followRequest = new Runnable() {
@@ -90,6 +93,12 @@ public final class LyricsPane extends LinearLayout {
         FrameLayout more = button("more-horizontal", R.string.core_player_more, v -> actions.options());
         LayoutParams moreParams = lp(36, 36); moreParams.leftMargin = dp(6); header.addView(more, moreParams);
         addView(header, new LayoutParams(-1, -2));
+        rhythmMeter = new RhythmMeterView(context);
+        rhythmMeter.setAccent(colors.accent);
+        rhythmMeter.setVisibility(GONE);
+        LayoutParams meterParams = new LayoutParams(-2, dp(20));
+        meterParams.gravity = Gravity.CENTER_HORIZONTAL; meterParams.topMargin = dp(4);
+        addView(rhythmMeter, meterParams);
 
         FrameLayout body = new FrameLayout(context);
         list = new ListView(context) {
@@ -189,6 +198,8 @@ public final class LyricsPane extends LinearLayout {
         this.position = Math.max(0, position); this.duration = Math.max(0, duration);
         this.playing = playing; this.ready = ready; this.sampledAt = Math.max(0, sampledAtUptime);
         boolean foregroundChanged = this.foreground != foreground; this.foreground = foreground;
+        this.lyricState = lyricState;
+        syncRhythm();
         if (showControls && !scrubbing) {
             timeline.setMax((int)Math.max(1, Math.min(Integer.MAX_VALUE, duration)));
             timeline.setProgress((int)Math.max(0, Math.min(timeline.getMax(), position)));
@@ -197,7 +208,6 @@ public final class LyricsPane extends LinearLayout {
         durationLabel.setText(LyricParser.formatMillis(duration));
         enable(previousButton, hasPrevious); enable(nextButton, hasNext);
         syncPlaybackChrome();
-        this.lyricState = lyricState;
         showState(lyricState);
         int nextActive = LyricParser.lineAt(lines, this.position);
         boolean changed = nextActive != active; int previous = active; active = nextActive;
@@ -218,7 +228,7 @@ public final class LyricsPane extends LinearLayout {
     public void updatePlaybackPhase(String phase) {
         if (released) return;
         playbackPhase = "loading".equals(phase) || "failed".equals(phase) || "playing".equals(phase) || "paused".equals(phase) || "ended".equals(phase) ? phase : null;
-        syncPlaybackChrome(); showState(lyricState);
+        syncRhythm(); syncPlaybackChrome(); showState(lyricState);
     }
     private void syncPlaybackChrome() {
         if (!showControls) return;
@@ -254,11 +264,50 @@ public final class LyricsPane extends LinearLayout {
     public void setBrowsing(boolean value) {
         if (released) return;
         spring.setBrowsing(value); followButton.setVisibility(value ? VISIBLE : GONE);
+        syncRhythm();
         if (value) cancelFollow(); else requestFollow();
+    }
+    /** Core LyricsPanel rhythm gate; bars stay hidden until the host supplies real audio bands. */
+    public void setRhythm(boolean enabled) {
+        rhythm = enabled;
+        syncRhythm();
+    }
+    /** Host hook so the audio source starts and stops with the exact Core gate. */
+    public void setRhythmGateListener(Runnable listener) {
+        rhythmGateListener = listener;
+    }
+    /** True only while the Core LyricsPanel gate allows live bands (not loading or failed). */
+    public boolean rhythmActive() {
+        if (released) return false;
+        return RhythmRules.active(attached, rhythm, browsing(), foreground, !lines.isEmpty(), playing)
+            && !"loading".equals(playbackPhase) && !"failed".equals(playbackPhase)
+            && !"loading".equals(lyricState) && !"error".equals(lyricState);
+    }
+    public void setBands(float bass, float mids, float treble) {
+        if (!rhythmActive()) return;
+        bandsZero = bass == 0f && mids == 0f && treble == 0f;
+        rhythmMeter.setBands(bass, mids, treble);
+    }
+    private void syncRhythm() {
+        boolean visible = rhythm && !lines.isEmpty() && !browsing() && !released;
+        boolean active = rhythmActive();
+        rhythmMeter.setVisibility(visible ? VISIBLE : GONE);
+        rhythmMeter.setActive(active);
+        if (!active && !bandsZero) {
+            rhythmMeter.setBands(0, 0, 0);
+            bandsZero = true;
+        }
+        boolean changed = active != rhythmGate;
+        rhythmGate = active;
+        if (changed) {
+            Runnable listener = rhythmGateListener;
+            if (listener != null) listener.run();
+        }
     }
     public void release() {
         if (released) return;
         released = true; cancelFollow();
+        syncRhythm();
         for (int i = 0; i < list.getChildCount(); i++) {
             View child = list.getChildAt(i); if (child instanceof LineRow) ((LineRow) child).dispose();
         }
@@ -331,13 +380,14 @@ public final class LyricsPane extends LinearLayout {
     }
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow(); attached = true;
+        syncRhythm();
         for (int i = 0; i < list.getChildCount(); i++) {
             View child = list.getChildAt(i); if (child instanceof LineRow) ((LineRow) child).bind(((LineRow) child).index);
         }
         requestFollow();
     }
     @Override protected void onDetachedFromWindow() {
-        attached = false; cancelFollow();
+        attached = false; syncRhythm(); cancelFollow();
         for (int i = 0; i < list.getChildCount(); i++) {
             View child = list.getChildAt(i); if (child instanceof LineRow) ((LineRow) child).dispose();
         }

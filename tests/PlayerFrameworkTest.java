@@ -5,6 +5,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.*;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -98,7 +99,8 @@ public class PlayerFrameworkTest {
         art.preview(e.cover,bmp); measure(root,w,h);
         assertNotNull(image.getDrawable()); assertEquals(1f,((View)get(art,"label")).getAlpha(),0);
         assertEquals(View.INVISIBLE,((View)get(art,"fallback")).getVisibility());
-        if (wide) assertEquals(2,((ViewGroup)get(a,"lyricsPane")).getChildCount());
+        // Header, hidden rhythm meter and the scrolling lyric body.
+        if (wide) assertEquals(3,((ViewGroup)get(a,"lyricsPane")).getChildCount());
         invoke(a,"render"); measure(root,w,h);
         assertSame(art,get(a,"playerArtwork")); assertTrue(art.getHeight()>0); assertNotNull(image.getDrawable());
         assertEquals(1, art.getChildCount()); assertSame(sleeve, art.getChildAt(0));
@@ -145,6 +147,26 @@ public class PlayerFrameworkTest {
             int titles=countText(root,a.getString(R.string.core_services));
             assertEquals("服务页标题数量符合 Core",wide ? 2 : 1,titles);
         }
+    }
+    @Test public void immersiveSystemBarsAndInsets() throws Exception {
+        if (Boolean.getBoolean("legacy.player")) return;
+        MainActivity a=Robolectric.buildActivity(MainActivity.class).setup().get();
+        android.view.WindowInsets bars=new android.view.WindowInsets.Builder()
+            .setInsets(android.view.WindowInsets.Type.systemBars(), android.graphics.Insets.of(30,10,40,20)).build();
+        SystemBars.Insets read=SystemBars.read(bars);
+        assertEquals(10,read.top); assertEquals(20,read.bottom);
+        assertEquals(30,read.left); assertEquals(40,read.right);
+        set(a,"systemTop",24); set(a,"systemBottom",48);
+        set(a,"systemLeft",6); set(a,"systemRight",7);
+        set(a,"viewportWidth",390d); set(a,"viewportHeight",800d);
+        invoke(a,"render");
+        View root=(View)get(a,"root");
+        assertEquals(24+Ui.dp(a,LayoutRules.ROOT_TOP),root.getPaddingTop());
+        assertEquals(48+Ui.dp(a,LayoutRules.ROOT_BOTTOM),root.getPaddingBottom());
+        assertEquals(6+Ui.dp(a,LayoutRules.horizontalInset(false)),root.getPaddingLeft());
+        assertEquals(7+Ui.dp(a,LayoutRules.horizontalInset(false)),root.getPaddingRight());
+        assertEquals(android.graphics.Color.TRANSPARENT,a.getWindow().getStatusBarColor());
+        assertEquals(android.graphics.Color.TRANSPARENT,a.getWindow().getNavigationBarColor());
     }
     @Test public void scrub() throws Exception {
         if (Boolean.getBoolean("legacy.player")) return;
@@ -232,6 +254,307 @@ public class PlayerFrameworkTest {
         // Paused square still uses the .92 sleeve scale.
         art.bind(palette,other,null,null,true,false,24,true,true);
         assertEquals(.92f,((View)get(art,"sleeve")).getScaleX(),0.001f);
+    }
+    @SuppressWarnings("unchecked")
+    private static List<Object> activeFades(PlayerMotion motion) throws Exception {
+        return (List<Object>)get(motion,"active");
+    }
+    private static android.animation.ValueAnimator fadeAnimator(Object fade) throws Exception {
+        return (android.animation.ValueAnimator)get(fade,"animator");
+    }
+    private static View fadeView(Object fade) throws Exception { return (View)get(fade,"view"); }
+    private static void stopMotion(MainActivity a) throws Exception {
+        PlayerMotion motion=(PlayerMotion)get(a,"paneMotion");
+        motion.stop((ViewGroup)get(a,"mainPane"));
+    }
+    private static void call(MainActivity a,String name,String arg) throws Exception {
+        java.lang.reflect.Method method=MainActivity.class.getDeclaredMethod(name,String.class);
+        method.setAccessible(true); method.invoke(a,arg);
+    }
+    @Test public void transitionRulesAndCredentialGuard() throws Exception {
+        if (Boolean.getBoolean("legacy.player")) return;
+        // Index.ets pageMotion('tabs', 12, .995), MusicPage mini/detail motion.
+        assertEquals(200,PlayerMotion.enterDuration());
+        assertEquals(150,PlayerMotion.leaveDuration());
+        assertEquals(12,PlayerMotion.SETTINGS_RISE);
+        assertEquals(.995f,PlayerMotion.SETTINGS_SCALE,0.0001f);
+        assertEquals(.97f,PlayerMotion.MINI_SCALE,0.0001f);
+        assertEquals(10,PlayerMotion.detailEnterX(true));
+        assertEquals(24,PlayerMotion.detailEnterX(false));
+        assertEquals(-6,PlayerMotion.detailLeaveX(true));
+        assertEquals(12,PlayerMotion.detailLeaveX(false));
+        MainActivity a=Robolectric.buildActivity(MainActivity.class).setup().get();
+        EditText plain=new EditText(a); plain.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        assertFalse(PlayerMotion.containsCredentialInput(plain));
+        EditText secret=new EditText(a);
+        secret.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        assertTrue("密码输入值不得进入离场快照",PlayerMotion.containsCredentialInput(secret));
+        LinearLayout holder=new LinearLayout(a); holder.addView(plain); holder.addView(secret);
+        assertTrue(PlayerMotion.containsCredentialInput(holder));
+    }
+    @Test public void settingsChromeTransitions() throws Exception {
+        if (Boolean.getBoolean("legacy.player")) return;
+        for (boolean wide : new boolean[]{false,true}) {
+            MainActivity a=Robolectric.buildActivity(MainActivity.class).setup().get();
+            set(a,"reduceMotion",false);
+            float d=a.getResources().getDisplayMetrics().density;
+            int w=Math.round((wide ? 900f : 390f)*d), h=Math.round(800f*d);
+            set(a,"viewportWidth",(double)w/d); set(a,"viewportHeight",(double)h/d);
+            invoke(a,"render");
+            View root=(View)get(a,"windowLayer"); measure(root,w,h);
+            // Core: the preferences root enters with .995/12dp/200ms as one unit.
+            invoke(a,"openSettings"); measure(root,w,h);
+            View header=(View)get(a,"headerBar"), menu=(View)get(a,"settingsScroll"), pane=(View)get(a,"mainPane");
+            float rise=12f*d;
+            assertEquals("设置标题栏随区域入场",0f,header.getAlpha(),.001f);
+            assertEquals(rise,header.getTranslationY(),1f);
+            assertEquals(.995f,header.getScaleX(),.001f);
+            assertEquals("设置主内容入场",0f,pane.getAlpha(),.001f);
+            assertEquals(rise,pane.getTranslationY(),1f);
+            assertEquals(.995f,pane.getScaleX(),.001f);
+            if (wide) {
+                assertEquals(View.VISIBLE,menu.getVisibility());
+                assertEquals("宽屏菜单同步入场",0f,menu.getAlpha(),.001f);
+                assertEquals(rise,menu.getTranslationY(),1f);
+                assertEquals(.995f,menu.getScaleX(),.001f);
+            } else assertEquals(View.GONE,menu.getVisibility());
+            stopMotion(a);
+            // Closing settings leaves a short opacity-only copy, never an interactive form.
+            invoke(a,"goBack"); measure(root,w,h);
+            PlayerMotion motion=(PlayerMotion)get(a,"paneMotion");
+            List<Object> fades=activeFades(motion);
+            assertFalse("关闭设置保留视觉离场",fades.isEmpty());
+            for (Object fade : new java.util.ArrayList<>(fades)) {
+                assertEquals(MotionRules.FAST,fadeAnimator(fade).getDuration());
+                assertEquals(0f,fadeView(fade).getTranslationX(),.01f);
+                assertFalse("离场快照不可交互",fadeView(fade).isClickable());
+            }
+            for (Object fade : new java.util.ArrayList<>(fades)) fadeAnimator(fade).end();
+            assertTrue(activeFades(motion).isEmpty());
+            // Reduced motion enters without the transition and lands directly.
+            set(a,"reduceMotion",true);
+            invoke(a,"openSettings"); measure(root,w,h);
+            assertEquals(1f,header.getAlpha(),.001f);
+            assertEquals(0f,header.getTranslationY(),.5f);
+            assertEquals(1f,header.getScaleX(),.001f);
+            assertEquals(1f,pane.getAlpha(),.001f);
+            assertEquals(0f,pane.getTranslationY(),.5f);
+            assertEquals(1f,pane.getScaleX(),.001f);
+            stopMotion(a);
+        }
+    }
+    @Test public void settingsDetailMotion() throws Exception {
+        if (Boolean.getBoolean("legacy.player")) return;
+        for (boolean wide : new boolean[]{false,true}) {
+            MainActivity a=Robolectric.buildActivity(MainActivity.class).setup().get();
+            set(a,"reduceMotion",false);
+            float d=a.getResources().getDisplayMetrics().density;
+            int w=Math.round((wide ? 900f : 390f)*d), h=Math.round(800f*d);
+            set(a,"viewportWidth",(double)w/d); set(a,"viewportHeight",(double)h/d);
+            invoke(a,"render");
+            View root=(View)get(a,"windowLayer"); measure(root,w,h);
+            call(a,"openSettingsDetail","theme"); measure(root,w,h);
+            stopMotion(a);
+            View pane=(View)get(a,"mainPane");
+            call(a,"openSettingsDetail","play"); measure(root,w,h);
+            PlayerMotion motion=(PlayerMotion)get(a,"paneMotion");
+            List<Object> fades=activeFades(motion);
+            assertEquals("旧详情退场",1,fades.size());
+            Object fade=fades.get(0); View oldCopy=fadeView(fade);
+            assertEquals(MotionRules.FAST,fadeAnimator(fade).getDuration());
+            assertFalse("旧详情快照不可交互",oldCopy.isClickable());
+            assertEquals("新详情保持 x 入场",(wide ? 10f : 24f)*d,pane.getTranslationX(),1f);
+            assertEquals(0f,pane.getAlpha(),.001f);
+            fadeAnimator(fade).end();
+            assertEquals("旧详情按 detailMotion 位移离场",(wide ? -6f : 12f)*d,oldCopy.getTranslationX(),1f);
+            assertEquals(0f,oldCopy.getAlpha(),.001f);
+            assertTrue(activeFades(motion).isEmpty());
+            stopMotion(a);
+        }
+    }
+    @Test public void lyricsRhythmGateAndVisibility() throws Exception {
+        if (Boolean.getBoolean("legacy.player")) return;
+        MainActivity a=Robolectric.buildActivity(MainActivity.class).setup().get();
+        Palette palette=new Palette(false,"blue");
+        List<LyricParser.Line> lines=new ArrayList<>();
+        lines.add(new LyricParser.Line(0,"第一行"));
+        lines.add(new LyricParser.Line(1000,"第二行"));
+        LyricsPane.Actions actions=new LyricsPane.Actions() {
+            public void close() { }
+            public void options() { }
+            public void stage() { }
+            public void queue() { }
+            public void step(int delta) { }
+            public void toggle() { }
+            public void seek(long position) { }
+            public void retry() { }
+        };
+        LyricsPane pane=new LyricsPane(a,palette,lines,null,new LyricsPane.Style(),true,actions);
+        FrameLayout host=new FrameLayout(a); host.addView(pane,new FrameLayout.LayoutParams(-1,-1));
+        a.setContentView(host); measure(host,800,1200);
+        if (!pane.isAttachedToWindow()) set(pane,"attached",true);
+        RhythmMeterView meter=(RhythmMeterView)get(pane,"rhythmMeter");
+        assertEquals("律动默认关闭时不显示频段条",View.GONE,meter.getVisibility());
+        pane.setRhythm(true);
+        assertEquals("有歌词且未浏览时显示频段条",View.VISIBLE,meter.getVisibility());
+        assertFalse("未播放时门控关闭",pane.rhythmActive());
+        assertFalse((Boolean)get(meter,"active"));
+        pane.update(0,10000,true,true,false,false,"ready",0,true);
+        assertTrue("播放、前台、有歌词时门控打开",pane.rhythmActive());
+        assertTrue((Boolean)get(meter,"active"));
+        pane.setBands(.8f,.5f,.2f);
+        assertEquals(.8f,(Float)get(meter,"bass"),.0001f);
+        assertEquals(.5f,(Float)get(meter,"mids"),.0001f);
+        assertEquals(.2f,(Float)get(meter,"treble"),.0001f);
+        pane.setBrowsing(true);
+        assertEquals("浏览歌词时隐藏频段条",View.GONE,meter.getVisibility());
+        assertFalse("浏览时门控关闭",pane.rhythmActive());
+        assertEquals("浏览时清空频段",0f,(Float)get(meter,"bass"),0f);
+        pane.setBrowsing(false);
+        assertEquals(View.VISIBLE,meter.getVisibility());
+        assertTrue(pane.rhythmActive());
+        pane.setBands(.7f,.4f,.1f);
+        pane.update(0,10000,false,true,false,false,"ready",0,true);
+        assertFalse("暂停时门控关闭",pane.rhythmActive());
+        assertFalse((Boolean)get(meter,"active"));
+        assertEquals("暂停时清空频段",0f,(Float)get(meter,"bass"),0f);
+        pane.update(0,10000,true,true,false,false,"ready",0,true);
+        pane.update(0,10000,true,true,false,false,"ready",0,false);
+        assertFalse("后台时门控关闭",pane.rhythmActive());
+        pane.update(0,10000,true,true,false,false,"ready",0,true);
+        pane.updatePlaybackPhase("loading");
+        assertFalse("加载时不驱动频段",pane.rhythmActive());
+        pane.updatePlaybackPhase("failed");
+        assertFalse("失败时不驱动频段",pane.rhythmActive());
+        pane.updatePlaybackPhase("playing");
+        assertTrue(pane.rhythmActive());
+        pane.setRhythm(false);
+        assertEquals(View.GONE,meter.getVisibility());
+        assertFalse(pane.rhythmActive());
+        pane.setRhythm(true);
+        pane.setBands(.6f,.3f,.1f);
+        pane.release();
+        assertEquals("释放后隐藏频段条",View.GONE,meter.getVisibility());
+        assertEquals("释放后清空频段",0f,(Float)get(meter,"bass"),0f);
+        LyricsPane empty=new LyricsPane(a,palette,new ArrayList<LyricParser.Line>(),null,new LyricsPane.Style(),true,actions);
+        empty.setRhythm(true);
+        assertEquals("没有歌词时不显示频段条",View.GONE,((RhythmMeterView)get(empty,"rhythmMeter")).getVisibility());
+        assertFalse(empty.rhythmActive());
+    }
+    @Test public void visualizerRhythmUnavailableDoesNotCrash() throws Exception {
+        if (Boolean.getBoolean("legacy.player")) return;
+        final int[] callbacks = {0};
+        VisualizerRhythm.Listener listener = (bass, mids, treble) -> callbacks[0]++;
+        VisualizerRhythm none = new VisualizerRhythm(0, listener);
+        assertFalse("无音频会话不应启动",none.start());
+        assertFalse(none.isRunning());
+        none.stop();
+        none.release();
+        assertFalse("释放后不能重启",none.start());
+        VisualizerRhythm invalid = new VisualizerRhythm(-1, listener);
+        assertFalse("无效会话不应启动",invalid.start());
+        invalid.release();
+        // A non-zero session must fail cleanly or start and release cleanly; never crash.
+        VisualizerRhythm candidate = new VisualizerRhythm(12345, listener);
+        if (candidate.start()) {
+            assertTrue(candidate.isRunning());
+            candidate.stop();
+            assertFalse("停止后不再运行",candidate.isRunning());
+            assertNull("停止必须释放 Visualizer",get(candidate,"visualizer"));
+        }
+        candidate.release();
+        assertEquals(0, callbacks[0]);
+        assertEquals(1024,VisualizerRhythm.captureSize(new int[]{512,2048}));
+        assertEquals(512,VisualizerRhythm.captureSize(new int[]{512,512}));
+        assertEquals(2048,VisualizerRhythm.captureSize(new int[]{2048,4096}));
+        assertEquals(1024,VisualizerRhythm.captureSize(null));
+    }
+    @Test public void rhythmPermissionDeniedKeepsSwitchOff() throws Exception {
+        if (Boolean.getBoolean("legacy.player")) return;
+        MainActivity a=Robolectric.buildActivity(MainActivity.class).setup().get();
+        assertFalse("启动时不自动开启律动",(Boolean)get(a,"rhythm"));
+        assertNull("启动时不自动请求权限",org.robolectric.Shadows.shadowOf(a).getLastRequestedPermission());
+        java.lang.reflect.Method toggle=MainActivity.class.getDeclaredMethod("toggleRhythm");
+        toggle.setAccessible(true);
+        toggle.invoke(a);
+        org.robolectric.shadows.ShadowActivity.PermissionsRequest request=
+            org.robolectric.Shadows.shadowOf(a).getLastRequestedPermission();
+        assertNotNull("打开开关时才请求权限",request);
+        assertEquals(MainActivity.REQUEST_RECORD_AUDIO,request.requestCode);
+        assertEquals(android.Manifest.permission.RECORD_AUDIO,request.requestedPermissions[0]);
+        assertFalse("授权结果前不开启设置",(Boolean)get(a,"rhythm"));
+        a.onRequestPermissionsResult(MainActivity.REQUEST_RECORD_AUDIO,
+            new String[]{android.Manifest.permission.RECORD_AUDIO},
+            new int[]{android.content.pm.PackageManager.PERMISSION_DENIED});
+        assertFalse("拒绝权限后保持关闭",(Boolean)get(a,"rhythm"));
+        assertTrue("拒绝权限后提示需要权限",((String)get(a,"status")).contains("权限"));
+        assertFalse("拒绝权限不写入开启设置",a.getSharedPreferences("edgemusic_android_v1",0).getBoolean("rhythm",false));
+        org.robolectric.Shadows.shadowOf(a).grantPermissions(android.Manifest.permission.RECORD_AUDIO);
+        toggle.invoke(a);
+        assertTrue("授权后手动打开生效",(Boolean)get(a,"rhythm"));
+        toggle.invoke(a);
+        assertFalse("再次点击关闭律动",(Boolean)get(a,"rhythm"));
+    }
+    @Test public void rhythmSavedWithoutPermissionStaysOff() throws Exception {
+        if (Boolean.getBoolean("legacy.player")) return;
+        org.robolectric.RuntimeEnvironment.getApplication()
+            .getSharedPreferences("edgemusic_android_v1",0).edit().putBoolean("rhythm",true).apply();
+        MainActivity a=Robolectric.buildActivity(MainActivity.class).setup().get();
+        assertFalse("已有设置但无权限时保持关闭",(Boolean)get(a,"rhythm"));
+        assertTrue("提示需要权限",((String)get(a,"status")).contains("权限"));
+        assertNull("启动时仍不自动请求权限",org.robolectric.Shadows.shadowOf(a).getLastRequestedPermission());
+    }
+    @SuppressWarnings("unchecked")
+    @Test public void miniCoverTransitionAndClearQueue() throws Exception {
+        if (Boolean.getBoolean("legacy.player")) return;
+        MainActivity a=Robolectric.buildActivity(MainActivity.class).setup().get();
+        float d=a.getResources().getDisplayMetrics().density;
+        int w=Math.round(390f*d), h=Math.round(800f*d);
+        set(a,"viewportWidth",(double)w/d); set(a,"viewportHeight",(double)h/d);
+        List<Entry> queue=(List<Entry>)get(a,"queue");
+        Entry first=new Entry("local","device","songs","mini1","第一首","示例 · 测试专辑");
+        first.cover="content://test.invalid/mini1";
+        Entry second=new Entry("local","device","songs","mini2","第二首","示例 · 测试专辑");
+        second.cover="content://test.invalid/mini2";
+        queue.add(first); queue.add(second);
+        set(a,"currentIndex",0); set(a,"currentScreen","home");
+        set(a,"expanded",false); set(a,"queueOpen",false); set(a,"reduceMotion",true);
+        invoke(a,"render");
+        View root=(View)get(a,"windowLayer"); measure(root,w,h);
+        View oldMini=(View)get(a,"miniArt"); View summary=(View)get(a,"miniSummary");
+        assertNotNull(oldMini); assertEquals(View.VISIBLE,((View)get(a,"miniBar")).getVisibility());
+        assertTrue(oldMini.getWidth()>0);
+        set(a,"reduceMotion",false);
+        set(a,"currentIndex",1);
+        invoke(a,"render"); measure(root,w,h);
+        PlayerMotion motion=(PlayerMotion)get(a,"paneMotion");
+        View newMini=(View)get(a,"miniArt");
+        assertNotSame("源变化重建迷你封面",oldMini,newMini);
+        assertNull("旧迷你封面被移除，不与新图错配",oldMini.getParent());
+        assertSame(newMini,((ViewGroup)summary).getChildAt(0));
+        assertEquals(2,((ViewGroup)summary).getChildCount());
+        Object fade=get(motion,"miniFade");
+        assertNotNull("旧迷你封面保留 150ms 淡出",fade);
+        assertEquals(MotionRules.FAST,fadeAnimator(fade).getDuration());
+        assertFalse("旧迷你封面快照不可交互",fadeView(fade).isClickable());
+        assertEquals("新迷你封面按 .97 立即入场",.97f,newMini.getScaleX(),.001f);
+        assertEquals(0f,newMini.getAlpha(),.001f);
+        fadeAnimator(fade).end();
+        assertNull(get(motion,"miniFade"));
+        // Existing leaveBars path stays for clearing the queue from the home page.
+        newMini.setAlpha(1); newMini.setScaleX(1);
+        invoke(a,"clearQueue"); measure(root,w,h);
+        assertTrue(queue.isEmpty());
+        assertEquals(-1,get(a,"currentIndex"));
+        assertEquals(View.GONE,((View)get(a,"miniBar")).getVisibility());
+        assertEquals("",get(a,"miniKey"));
+        assertNull(get(a,"miniArt"));
+        Object chrome=get(motion,"chrome");
+        assertNotNull("清空队列保留迷你栏离场",chrome);
+        assertEquals(MotionRules.FAST,((android.animation.ValueAnimator)chrome).getDuration());
+        ((android.animation.ValueAnimator)chrome).end();
+        assertNull(get(motion,"chrome"));
+        stopMotion(a);
     }
     private static void touch(SeekBar bar,int action,float x) {
         android.view.MotionEvent e=android.view.MotionEvent.obtain(0,1,action,x,52,0);
