@@ -2613,6 +2613,7 @@ public final class MainActivity extends Activity {
                     rows = Entry.fromArray(new JSONArray(prefs.getString("list_" + e.id, "[]")));
                 } else if ("playlists".equals(e.kind)) {
                     rows = direct != null ? direct.playlistTracks(e.id) : service.playlistTracks(e.id);
+                    if (service != null) fillOmspCovers(service, rows, generation);
                 } else if ("albums".equals(e.kind)) {
                     rows = direct != null ? direct.albumTracks(e.id) : service.albumTracks(e.id);
                 } else if ("artists".equals(e.kind)) {
@@ -2626,6 +2627,41 @@ public final class MainActivity extends Activity {
                 loading = false; currentList.clear(); currentList.addAll(result);
                 if (!failure.isEmpty()) setStatus(failure);
                 if ("library-detail".equals(currentScreen)) render();
+            });
+        });
+    }
+
+    /** OMSP playlist rows may omit artwork; fill missing covers without blocking the first render. */
+    private void fillOmspCovers(final OmspClient service, final List<Entry> rows, final int generation) {
+        boolean missing = false;
+        for (Entry row : rows) if (row.cover == null || row.cover.isEmpty()) { missing = true; break; }
+        if (!missing) return;
+        final String savedUid = omspUid;
+        pool.execute(() -> {
+            String uid = savedUid;
+            try {
+                if (uid == null || uid.trim().isEmpty() || "0".equals(uid.trim()))
+                    uid = QrAttempt.userId(service.status(omspToken).opt("id"));
+            } catch (Exception ignored) { return; }
+            int filled = 0;
+            for (final Entry row : rows) {
+                if (generation != detailGeneration || isFinishing()) return;
+                if (row.cover != null && !row.cover.isEmpty()) continue;
+                try {
+                    String found = service.artwork(row.id, uid);
+                    String source = CoverSource.remote(found);
+                    if (source.isEmpty()) continue;
+                    row.cover = source;
+                    filled++;
+                    if (filled % 4 == 0) main.post(() -> {
+                        if (generation == detailGeneration && "library-detail".equals(currentScreen)
+                                && currentList.contains(row)) render();
+                    });
+                } catch (Exception ignored) { }
+            }
+            if (filled > 0) main.post(() -> {
+                if (generation == detailGeneration && "library-detail".equals(currentScreen)
+                        && currentList.contains(rows.get(0))) render();
             });
         });
     }

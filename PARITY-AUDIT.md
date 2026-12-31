@@ -3,7 +3,11 @@
 > Timeline：`tree-1480cbf319019991` · task：`parity-audit`  
 > 审计日期：2026-12-30（Asia/Shanghai）。方法：只读源码审计；本报告是差距清单和验收规范，不是“百分百还原”合格证。
 
-## 0. 当前修订：3.5.0-android.17-dev / 30005017
+## 0. 当前修订：3.5.0-android.18-dev / 30005018
+
+用户反馈歌单内小封面和播放器大封面缺失。`.18` 为网易云歌单详情增加 Core `orderedTracks` 式的缺失曲目/封面回填：按 `trackIds` 顺序合并，缺失详情批量请求 `songDetail`；OMSP 歌单详情缺少封面时，后台逐首查询歌曲详情 artwork 并分批刷新列表。另保留 `.17` 的 OMSP 负数错误码修复。详见[.18 回归清单](ROUND19-VERIFICATION.md)。真实歌单响应和封面网络加载仍需真机复验。
+
+## 历史修订：3.5.0-android.17-dev / 30005017
 
 用户反馈“一开始可以播放，过一段时间提示 `OMSP_URL_RESPONSE`”。根因是 OMSP 服务返回负数错误码（常见于会话过期）时，Android 拼出 `API_-1`，不满足 `NetEaseAuth.Failure` 的允许格式，被改写为 `INVALID_RESPONSE`。`.17` 改为 `API_NEG_...`，并对 401/403/负数错误提示登录可能过期。详见[.17 回归清单](ROUND18-VERIFICATION.md)。
 

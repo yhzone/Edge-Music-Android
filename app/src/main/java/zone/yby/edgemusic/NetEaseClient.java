@@ -13,7 +13,9 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** Minimal Android transport for the NetEase web APIs used by EdgeMusic. */
 public final class NetEaseClient {
@@ -148,7 +150,25 @@ public final class NetEaseClient {
         String body = request(BASE + "/api/v6/playlist/detail?id=" + enc(playlistId));
         JSONObject playlist = new JSONObject(body).optJSONObject("playlist");
         if (playlist == null) return new ArrayList<>();
-        return parseRows(playlist.optJSONArray("tracks"), "songs");
+        List<Entry> inline = parseRows(playlist.optJSONArray("tracks"), "songs");
+        List<String> order = new ArrayList<>();
+        JSONArray trackIds = playlist.optJSONArray("trackIds");
+        if (trackIds != null) for (int i = 0; i < trackIds.length(); i++) {
+            JSONObject ref = trackIds.optJSONObject(i);
+            if (ref == null) continue;
+            String id = ref.optString("id", "").trim();
+            if (!id.isEmpty()) order.add(id);
+        }
+        Set<String> inlineIds = new HashSet<>();
+        for (Entry row : inline) inlineIds.add(row.id);
+        Set<String> requested = new HashSet<>();
+        List<String> missing = new ArrayList<>();
+        for (String id : order) if (!inlineIds.contains(id) && requested.add(id)) missing.add(id);
+        for (Entry row : inline) {
+            if ((row.cover == null || row.cover.isEmpty()) && requested.add(row.id)) missing.add(row.id);
+        }
+        List<Entry> details = missing.isEmpty() ? new ArrayList<>() : songDetails(missing);
+        return PlaylistRows.merge(inline, order, details);
     }
 
     public List<Entry> recommendations() throws Exception {
