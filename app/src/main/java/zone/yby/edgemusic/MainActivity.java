@@ -2585,23 +2585,43 @@ public final class MainActivity extends Activity {
         String[] names = new String[playlists.size()];
         for (int i = 0; i < names.length; i++) names[i] = playlists.get(i).title;
         new AlertDialog.Builder(this).setTitle("加入本机歌单").setItems(names, (d, w) -> {
-            Entry list = playlists.get(w);
-            // Store selected entry in a local list serialized with the playlist marker.
-            try {
-                JSONArray saved = new JSONArray(prefs.getString("list_" + list.id, "[]"));
-                boolean exists = false; for (int i = 0; i < saved.length(); i++) if (saved.optJSONObject(i).optString("provider").equals(track.provider) && saved.optJSONObject(i).optString("id").equals(track.id)) exists = true;
-                if (!exists) { saved.put(track.toJson()); prefs.edit().putString("list_" + list.id, saved.toString()).apply(); setStatus("已加入 " + list.title); }
-                else {
-                    for (int i = 0; i < saved.length(); i++) if (saved.optJSONObject(i).optString("provider").equals(track.provider) && saved.optJSONObject(i).optString("id").equals(track.id)) { saved.remove(i); break; }
-                    prefs.edit().putString("list_" + list.id, saved.toString()).apply(); setStatus("已从 " + list.title + " 移除");
-                }
-                if (list.id.equals(currentPlaylistId) && "local-detail".equals(currentScreen)) {
-                    currentList.clear();
-                    try { currentList.addAll(Entry.fromArray(new JSONArray(prefs.getString("list_" + list.id, "[]")))); } catch (Exception ignored) {}
-                }
-                render();
-            } catch (Exception e) { setStatus("保存歌单失败"); }
+            toggleLocalList(playlists.get(w), track);
         }).show();
+    }
+
+    private boolean localListContains(Entry list, Entry track) {
+        try {
+            JSONArray saved = new JSONArray(prefs.getString("list_" + list.id, "[]"));
+            for (int i = 0; i < saved.length(); i++) {
+                JSONObject row = saved.optJSONObject(i);
+                if (row != null && row.optString("provider").equals(track.provider) && row.optString("id").equals(track.id)) return true;
+            }
+        } catch (Exception ignored) { }
+        return false;
+    }
+
+    private void toggleLocalList(Entry list, Entry track) {
+        try {
+            JSONArray saved = new JSONArray(prefs.getString("list_" + list.id, "[]"));
+            boolean exists = false;
+            for (int i = 0; i < saved.length(); i++) {
+                JSONObject row = saved.optJSONObject(i);
+                if (row != null && row.optString("provider").equals(track.provider) && row.optString("id").equals(track.id)) { exists = true; break; }
+            }
+            if (!exists) { saved.put(track.toJson()); prefs.edit().putString("list_" + list.id, saved.toString()).apply(); setStatus("已加入 " + list.title); }
+            else {
+                for (int i = 0; i < saved.length(); i++) {
+                    JSONObject row = saved.optJSONObject(i);
+                    if (row != null && row.optString("provider").equals(track.provider) && row.optString("id").equals(track.id)) { saved.remove(i); break; }
+                }
+                prefs.edit().putString("list_" + list.id, saved.toString()).apply(); setStatus("已从 " + list.title + " 移除");
+            }
+            if (list.id.equals(currentPlaylistId) && "local-detail".equals(currentScreen)) {
+                currentList.clear();
+                try { currentList.addAll(Entry.fromArray(new JSONArray(prefs.getString("list_" + list.id, "[]")))); } catch (Exception ignored) {}
+            }
+            render();
+        } catch (Exception e) { setStatus("保存歌单失败"); }
     }
 
     private void openPlayer() {
@@ -2849,17 +2869,113 @@ public final class MainActivity extends Activity {
     }
 
     private void songMenu(Entry e) {
-        List<String> options = new ArrayList<>(java.util.Arrays.asList("下一首播放", "加/取消红心", "加入/移出本机歌单", "下载歌曲", "查看歌手", "查看专辑"));
-        if ("local".equals(e.provider)) options.add(getString(R.string.core_lrc_import));
-        new AlertDialog.Builder(this).setTitle(e.title).setItems(options.toArray(new String[0]), (d, w) -> {
-            if (w == 0) playNext(e);
-            else if (w == 1) toggleHeart(e);
-            else if (w == 2) addToPlaylist(e);
-            else if (w == 3) resolveAndDownload(e);
-            else if (w == 4 && !e.artistId.isEmpty()) openDetail(new Entry(e.provider, e.owner, "artists", e.artistId, e.artistNames.isEmpty() ? e.subtitle : e.artistNames, ""));
-            else if (w == 5 && !e.albumId.isEmpty()) openDetail(new Entry(e.provider, e.owner, "albums", e.albumId, e.albumName, e.artistNames));
-            else if (w == 6 && "local".equals(e.provider)) pickLyrics(e);
-        }).show();
+        final android.app.Dialog dialog = new android.app.Dialog(this);
+        LinearLayout sheet = Ui.column(this);
+        int pad = Ui.dp(this, 16); sheet.setPadding(pad, pad, pad, pad);
+        sheet.setBackground(Ui.round(colors.surface, 24, this));
+        LinearLayout head = Ui.row(this);
+        head.addView(iconButton("chevron-left", getString(R.string.core_return_results), true, v -> dialog.dismiss()),
+            Ui.lp(Ui.dp(this, 36), Ui.dp(this, 36)));
+        TextView heading = Ui.title(this, getString(R.string.core_song_manage), 18);
+        heading.setPadding(Ui.dp(this, 8), 0, 0, 0); head.addView(heading, Ui.weight());
+        sheet.addView(head);
+        ScrollView options = paneScroll();
+        LinearLayout body = Ui.column(this); options.addView(body); sheet.addView(options);
+
+        LinearLayout summary = Ui.row(this);
+        summary.addView(Ui.art(this, Ui.cover(e), 76, 14, 400));
+        LinearLayout info = Ui.column(this); info.setPadding(Ui.dp(this, 14), 0, 0, 0);
+        TextView title = Ui.text(this, e.title, 20, colors.ink, true); Ui.trim(title, 2); info.addView(title);
+        TextView subtitle = Ui.muted(this, e.subtitle, 14); Ui.trim(subtitle, 2); info.addView(subtitle);
+        info.addView(Ui.text(this, providerLabel(e), 12, colors.accent, false));
+        summary.addView(info, Ui.weight()); body.addView(summary);
+
+        if (!"local".equals(e.provider)) {
+            body.addView(Ui.spacer(this, 12));
+            LinearLayout actions = Ui.row(this);
+            TextView heart = Ui.button(this, hearts.contains(e.identity())
+                ? getString(R.string.core_heart_yes) : getString(R.string.core_heart_no), true, v -> {
+                dialog.dismiss(); toggleHeart(e);
+            });
+            heart.setMinHeight(Ui.dp(this, 40)); actions.addView(heart, Ui.weight());
+            TextView download = Ui.button(this, getString(R.string.core_offline_download), false, v -> {
+                dialog.dismiss(); resolveAndDownload(e);
+            });
+            download.setMinHeight(Ui.dp(this, 40));
+            LinearLayout.LayoutParams dl = Ui.lp(0, Ui.dp(this, 40)); dl.weight = 1; dl.leftMargin = Ui.dp(this, 8);
+            actions.addView(download, dl);
+            body.addView(actions);
+        }
+        body.addView(Ui.spacer(this, 12));
+        LinearLayout related = Ui.row(this);
+        if (e.playable && (currentTrack() == null || !currentTrack().identity().equals(e.identity()))) {
+            TextView play = outlineAction(currentTrack() != null ? getString(R.string.core_play_next) : getString(R.string.core_play_music), v -> {
+                dialog.dismiss();
+                if (currentTrack() != null) playNext(e);
+                else { List<Entry> single = new ArrayList<>(); single.add(e); playList(single, 0); }
+            });
+            related.addView(play, Ui.lp(-2, Ui.dp(this, 32)));
+        }
+        if (!e.artistId.isEmpty()) {
+            TextView artist = outlineAction(getString(R.string.core_view_artist), v -> {
+                dialog.dismiss();
+                openDetail(new Entry(e.provider, e.owner, "artists", e.artistId, e.artistNames.isEmpty() ? e.subtitle : e.artistNames, ""));
+            });
+            LinearLayout.LayoutParams p = Ui.lp(-2, Ui.dp(this, 32)); p.leftMargin = Ui.dp(this, 8);
+            related.addView(artist, p);
+        }
+        if (!e.albumId.isEmpty()) {
+            TextView album = outlineAction(getString(R.string.core_view_album), v -> {
+                dialog.dismiss();
+                openDetail(new Entry(e.provider, e.owner, "albums", e.albumId, e.albumName, e.artistNames));
+            });
+            LinearLayout.LayoutParams p = Ui.lp(-2, Ui.dp(this, 32)); p.leftMargin = Ui.dp(this, 8);
+            related.addView(album, p);
+        }
+        if (related.getChildCount() > 0) body.addView(related);
+
+        body.addView(Ui.spacer(this, 12));
+        body.addView(Ui.title(this, "本机歌单", 17));
+        if (playlists.isEmpty()) body.addView(Ui.muted(this, "还没有本机歌单", 13));
+        for (final Entry list : playlists) {
+            if ("hearts".equals(list.id)) continue;
+            LinearLayout row = Ui.row(this);
+            row.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+            row.setBackground(Ui.round(colors.coverMuted, 14, this));
+            row.addView(Ui.text(this, list.title, 16, colors.ink, false), Ui.weight());
+            boolean contains = localListContains(list, e);
+            TextView add = Ui.button(this, contains ? "移除" : "加入", !contains, v -> {
+                dialog.dismiss(); toggleLocalList(list, e);
+            });
+            add.setMinHeight(Ui.dp(this, 32)); row.addView(add, Ui.lp(-2, Ui.dp(this, 32)));
+            body.addView(row); body.addView(Ui.spacer(this, 6));
+        }
+        body.addView(Ui.spacer(this, 8));
+        body.addView(Ui.ghost(this, "新建歌单", v -> { dialog.dismiss(); createPlaylistDialog(); }));
+        if ("local".equals(e.provider)) {
+            body.addView(Ui.spacer(this, 8));
+            body.addView(Ui.ghost(this, getString(R.string.core_lrc_import), v -> { dialog.dismiss(); pickLyrics(e); }));
+        }
+        dialog.setContentView(sheet); dialog.setCanceledOnTouchOutside(true);
+        android.view.Window window = dialog.getWindow();
+        if (window == null) return;
+        window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        window.setGravity(Gravity.BOTTOM);
+        dialog.show();
+        int width = Math.min(windowLayer.getWidth(), Ui.dp(this, 640));
+        sheet.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec((int)(windowLayer.getHeight() * .82), View.MeasureSpec.AT_MOST));
+        window.setLayout(width, sheet.getMeasuredHeight());
+        if (!reduceMotion) PlayerMotion.enter(sheet, 6, 1);
+    }
+
+    private TextView outlineAction(String label, View.OnClickListener click) {
+        TextView button = Ui.text(this, label, 13, colors.foreground, false);
+        button.setGravity(Gravity.CENTER); button.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+        button.setMinHeight(Ui.dp(this, 32));
+        button.setBackground(Ui.outline(Color.TRANSPARENT, colors.input, 8, this));
+        button.setOnClickListener(click); button.setClickable(true);
+        return button;
     }
 
     private void playNext(Entry e) {

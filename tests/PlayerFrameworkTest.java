@@ -212,6 +212,21 @@ public class PlayerFrameworkTest {
         assertNull("发现页不应再放临时常用入口",find(root,"常用入口"));
         assertNull("发现页不应再放临时最近播放",find(root,"最近播放"));
     }
+    @Test public void songMenuPanel() throws Exception {
+        if (Boolean.getBoolean("legacy.player")) return;
+        MainActivity a=Robolectric.buildActivity(MainActivity.class).setup().get();
+        View root=(View)get(a,"windowLayer"); measure(root,1080,2200);
+        Entry e=new Entry("netease","scope","songs","menu1","菜单歌曲","歌手 · 专辑");
+        java.lang.reflect.Method menu=MainActivity.class.getDeclaredMethod("songMenu",Entry.class);
+        menu.setAccessible(true); menu.invoke(a,e);
+        android.app.Dialog dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertNotNull("歌曲菜单应打开",dialog);
+        assertTrue(dialog.isShowing());
+        View decor=dialog.getWindow().getDecorView();
+        measure(decor,1080,1800);
+        assertNotNull(find(decor,a.getString(R.string.core_song_manage)));
+        assertNotNull(find(decor,"本机歌单"));
+    }
     @Test public void scrub() throws Exception {
         if (Boolean.getBoolean("legacy.player")) return;
         MainActivity a=Robolectric.buildActivity(MainActivity.class).create().get();
